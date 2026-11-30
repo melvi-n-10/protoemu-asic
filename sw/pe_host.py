@@ -1,0 +1,169 @@
+# SPDX-FileCopyrightText: © 2026 Melvin Biju
+# SPDX-License-Identifier: Apache-2.0
+"""ProtoEmu host library: builds SPI frames for the chip (docs/host_interface.md).
+
+Transport-agnostic: give it a `xfer(bytes) -> bytes` function that performs one
+full-duplex SPI transaction (CS low for the whole frame). Works with a cocotb
+driver in simulation, and on the demo board's RP2350 with MicroPython's
+machine.SPI (mode 0, <= 5 MHz).
+
+    host = ProtoEmuHost(xfer)
+    assert host.read_id() == ProtoEmuHost.ID
+    host.load(prog.words, origin=0)
+    host.configure(0, prog, clkdiv=6.25, out_base=8, set_base=8)
+    host.start(0, prog.origin)
+    host.push(0, [0x41, 0x42])
+"""
+
+OP_WR, OP_RD, OP_IMEM, OP_PUSH, OP_POP, OP_STAT = 1, 2, 3, 4, 5, 6
+GLOBAL = 15
+
+# per-engine registers
+R_CTRL, R_CLKDIV, R_EXEC, R_SHIFT, R_PINS, R_CODEC, R_POLY, R_SEED, R_TIMEOUT, R_SYNC, R_DBG = range(11)
+# global registers
+G_OWNER, G_OPEN_DRAIN, G_EVENTS, G_IRQ, G_IRQ_MASK, G_ID, G_TIME, G_CFG = range(8)
+
+
+def _b32(v):
+    v &= 0xFFFFFFFF
+    return bytes([(v >> 24) & 255, (v >> 16) & 255, (v >> 8) & 255, v & 255])
+
+
+def _u32(b):
+    return (b[0] << 24) | (b[1] << 16) | (b[2] << 8) | b[3]
+
+
+def fixed_16_8(x):
+    """Divider value (float or int cycles per tick) -> 16.8 register value."""
+    return int(round(float(x) * 256)) & 0xFFFFFF
+
+
+def pack_config(prog=None, **f):
+    """Engine settings (EngineConfig field names) -> {register: value}."""
+    g = dict(wrap_bottom=0, wrap_top=31, jmp_pin=0, side_count=0, in_shift_right=True,
+             out_shift_right=True, autopush=False, push_thresh=32, autopull=False,
+             pull_thresh=32, in_base=0, out_base=0, out_count=1, set_base=0, set_count=1,
+             side_base=0, nrzi_tx=False, nrzi_rx=False, nrzi_toggle_on_one=False, stuff_len=0,
+             stuff_same=False, stuff_path_rx=False, destuff=False, crc_poly=0, crc_width=16,
+             crc_reflect=False, crc_seed=0, crc_feed_out=False, crc_feed_in=False, timeout=0,
+             sync_load=0, clkdiv=1)
+    if prog is not None:
+        g.update(wrap_bottom=prog.wrap_bottom, wrap_top=prog.wrap_top, side_count=prog.side_count)
+    for k, v in f.items():
+        if k not in g:
+            raise KeyError(f"unknown engine setting '{k}'")
+        g[k] = v
+    t = lambda n: n & 63  # thresholds 1..32
+    return {
+        R_CLKDIV: fixed_16_8(g["clkdiv"]),
+        R_EXEC: g["wrap_bottom"] | g["wrap_top"] << 8 | g["jmp_pin"] << 16 | g["side_count"] << 20,
+        R_SHIFT: int(g["in_shift_right"]) | int(g["out_shift_right"]) << 1 | int(g["autopush"]) << 2
+        | int(g["autopull"]) << 3 | t(g["push_thresh"]) << 8 | t(g["pull_thresh"]) << 16,
+        R_PINS: g["in_base"] | g["out_base"] << 4 | g["out_count"] << 8 | g["set_base"] << 16
+        | g["set_count"] << 20 | g["side_base"] << 24,
+        R_CODEC: int(g["nrzi_tx"]) | int(g["nrzi_rx"]) << 1 | int(g["nrzi_toggle_on_one"]) << 2
+        | g["stuff_len"] << 4 | int(g["stuff_same"]) << 8 | int(g["stuff_path_rx"]) << 9
+        | int(g["destuff"]) << 10 | int(g["crc_reflect"]) << 16 | int(g["crc_feed_out"]) << 17
+        | int(g["crc_feed_in"]) << 18 | g["crc_width"] << 24,
+        R_POLY: g["crc_poly"], R_SEED: g["crc_seed"], R_TIMEOUT: g["timeout"],
+        R_SYNC: g["sync_load"],
+    }
+
+
+# ---- operations, written once as generators: `reply = yield frame` -----------
+def _write_reg(eng, addr, value):
+    yield bytes([OP_WR << 4 | eng, addr]) + _b32(value)
+
+
+def _read_reg(eng, addr):
+    r = yield bytes([OP_RD << 4 | eng, addr, 0, 0, 0, 0, 0])
+    return _u32(r[3:7])
+
+
+def _load(words, origin=0):
+    data = bytearray([OP_IMEM << 4, origin])
+    for w in words:
+        data += bytes([(w >> 16) & 255, (w >> 8) & 255, w & 255])
+    yield bytes(data)
+
+
+def _push(eng, values):
+    yield bytes([OP_PUSH << 4 | eng]) + b"".join(_b32(v) for v in values)
+
+
+def _pop(eng, n=1):
+    r = yield bytes([OP_POP << 4 | eng, 0]) + bytes(4 * n)
+    return [_u32(r[2 + 4 * i: 6 + 4 * i]) for i in range(n)]
+
+
+def _status():
+    r = yield bytes([OP_STAT << 4, 0, 0, 0, 0, 0])
+    s = _u32(r[2:6])
+    return dict(irq=s >> 24, events=(s >> 16) & 255,
+                tx=[s & 7, (s >> 8) & 7], rx=[(s >> 4) & 7, (s >> 12) & 7])
+
+
+def _configure(eng, prog=None, **settings):
+    for addr, v in pack_config(prog, **settings).items():
+        yield from _write_reg(eng, addr, v)
+
+
+def _start(eng, start_pc=0):
+    """Restart engine at start_pc and enable it."""
+    yield from _write_reg(eng, R_CTRL, (start_pc & 31) << 8 | 0b11)
+
+
+def _stop(eng):
+    yield from _write_reg(eng, R_CTRL, 0)
+
+
+def _set_pins(owner_e1=0, open_drain=0):
+    yield from _write_reg(GLOBAL, G_OWNER, owner_e1)
+    yield from _write_reg(GLOBAL, G_OPEN_DRAIN, open_drain)
+
+
+def _read_id():
+    return (yield from _read_reg(GLOBAL, G_ID))
+
+
+_OPS = dict(write_reg=_write_reg, read_reg=_read_reg, load=_load, push=_push, pop=_pop,
+            status=_status, configure=_configure, start=_start, stop=_stop,
+            set_pins=_set_pins, read_id=_read_id)
+
+
+def _run_sync(xfer, gen):
+    try:
+        frame = next(gen)
+        while True:
+            frame = gen.send(xfer(frame))
+    except StopIteration as e:
+        return e.value
+
+
+async def _run_async(xfer, gen):
+    try:
+        frame = next(gen)
+        while True:
+            frame = gen.send(await xfer(frame))
+    except StopIteration as e:
+        return e.value
+
+
+class ProtoEmuHost:
+    """Blocking host: xfer(bytes) -> bytes (e.g. MicroPython machine.SPI + CS pin)."""
+    ID = 0x50454D32  # "PEM2"
+
+    def __init__(self, xfer):
+        self.xfer = xfer
+
+    def __getattr__(self, name):
+        op = _OPS[name]
+        return lambda *a, **k: _run_sync(self.xfer, op(*a, **k))
+
+
+class AsyncProtoEmuHost(ProtoEmuHost):
+    """Same API with `await`: async xfer(bytes) -> bytes (cocotb driver)."""
+
+    def __getattr__(self, name):
+        op = _OPS[name]
+        return lambda *a, **k: _run_async(self.xfer, op(*a, **k))

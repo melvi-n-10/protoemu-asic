@@ -30,7 +30,7 @@ TRIALS = int(os.environ.get("TRIALS", "60"))
 CYCLES = int(os.environ.get("CYCLES", "600"))
 SEED = int(os.environ.get("SEED", "1"))
 
-CFG_FIELDS = [f for f in EngineConfig.__dataclass_fields__ if f != "fifo_join"]
+CFG_FIELDS = list(EngineConfig.__dataclass_fields__)
 
 # ----------------------------------------------------------------------------
 # functional coverage (collected from the model, which runs in lockstep with RTL)

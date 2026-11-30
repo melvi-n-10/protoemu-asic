@@ -50,6 +50,7 @@ class Program:
     wrap_bottom: int = 0
     wrap_top: int = -1
     labels: dict = field(default_factory=dict)
+    origin: int = 0
 
     def __post_init__(self):
         if self.wrap_top < 0:
@@ -76,7 +77,8 @@ def _strip_comment(line):
     return re.split(r";|//", line, maxsplit=1)[0].strip()
 
 
-def assemble(src: str) -> Program:
+def assemble(src: str, origin: int = 0) -> Program:
+    """Assemble `src` to run at instruction-memory address `origin` (labels and wrap are offset)."""
     defines, labels = {}, {}
     side_count, wrap_bottom, wrap_top = 0, 0, None
     lines = []  # (lineno, text) of instructions
@@ -112,8 +114,10 @@ def assemble(src: str) -> Program:
             continue
         lines.append((n, line))
 
-    if len(lines) > IMEM_WORDS:
-        raise AsmError(f"program has {len(lines)} instructions, memory holds {IMEM_WORDS}")
+    if origin + len(lines) > IMEM_WORDS:
+        raise AsmError(f"program has {len(lines)} instructions at origin {origin}, "
+                       f"memory holds {IMEM_WORDS}")
+    labels = {k: v + origin for k, v in labels.items()}
 
     # pass 2: encode
     words = []
@@ -124,7 +128,7 @@ def assemble(src: str) -> Program:
             raise AsmError(f"line {n}: {e}: '{line}'") from None
     if wrap_top is None:
         wrap_top = max(len(words) - 1, 0)
-    return Program(words, side_count, wrap_bottom, wrap_top, labels)
+    return Program(words, side_count, wrap_bottom + origin, wrap_top + origin, labels, origin)
 
 
 def _encode(line, labels, defines, side_count):

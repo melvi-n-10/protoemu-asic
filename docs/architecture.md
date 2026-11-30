@@ -125,6 +125,7 @@ decision was revisited: **2 engines** (decision 4 in `isa.md` §10).
 | Instruction memory 32 × 24, 2 read ports | ~3 300 |
 | Events, pin crossbar + syncs, host SPI + registers (estimates) | ~2 500 |
 | **Total** | **~22 900 (≈ 72 % of 32K)** |
+| **M4 actual, full chip (Yosys generic)** | **24 472 (≈ 76 %)** |
 
 M6 area pass candidates: share one CRC engine between engines, narrow the divider to 12.8,
 simplify next-state muxing for ISR/OSR/X/Y, drop rarely useful `MOV` paths.

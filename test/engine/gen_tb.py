@@ -52,7 +52,7 @@ body = """    input  wire        imem_we,
   wire [2:0]  tx_level3, rx_level3;
 
   pe_engine dut (
-      .clk(clk), .rst_n(rst_n), .en(en),
+      .clk(clk), .rst_n(rst_n), .en(en), .restart(1'b0), .start_pc(5'd0),
 """
 tail = """      .pc(pc), .instr(imem[pc]),
       .pins(pins), .out_val(out_val), .out_en(out_en),

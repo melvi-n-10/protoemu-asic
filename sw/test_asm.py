@@ -102,3 +102,14 @@ def test_labels_and_wrap():
     p = assemble(open(os.path.join(HERE, "examples", "uart_rx.pe")).read())
     assert p.labels["start"] == 1 and p.labels["bit"] == 3
     assert p.wrap_bottom == 1 and p.wrap_top == len(p.words) - 1
+
+
+def test_origin_offsets_labels_and_wrap():
+    src = open(os.path.join(HERE, "examples", "uart_rx.pe")).read()
+    p0, p8 = assemble(src), assemble(src, origin=8)
+    assert p8.labels["start"] == p0.labels["start"] + 8
+    assert (p8.wrap_bottom, p8.wrap_top) == (p0.wrap_bottom + 8, p0.wrap_top + 8)
+    jmp_start = [w for w in p8.words if w >> 20 == 0 and (w >> 10) & 15 == 0]
+    assert jmp_start and all((w & 31) == p8.labels["start"] for w in jmp_start)
+    with pytest.raises(AsmError):
+        assemble("nop\n" * 10, origin=25)

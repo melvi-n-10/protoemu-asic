@@ -30,7 +30,7 @@ then checked against the model.
 | `ISR`, `OSR` | 32 each | input and output shift registers, each with a shift count |
 | `Z` | 1 | set by `ALU` compares |
 | `TO` | 1 | set when the last `WAIT` ended by timeout |
-| TX FIFO, RX FIFO | 4 × 32 each | can be joined into one 8-deep FIFO in one direction |
+| TX FIFO, RX FIFO | 4 × 32 each | (joining was dropped for area, decision 5) |
 | `CRC` | 32 | programmable CRC engine (section 6) |
 | `RUN` | 1 | length of the current run of identical line bits, for bit stuffing (section 7) |
 
@@ -221,6 +221,7 @@ frame_err:
    (`architecture.md` §7). The ISA is unchanged; the third engine is the target if the M6 area
    pass gets the engine to about 5K cells. Event flags, pin owner bits and the host map keep room
    for 4 engines so nothing else changes if engines are added back.
+5. **(M4) No FIFO joining.** Each engine has a fixed 4-deep TX and RX FIFO.
 
 ## 11. Cycle-level semantics (contract between RTL and the Python model)
 

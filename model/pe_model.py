@@ -54,7 +54,6 @@ class EngineConfig:
     push_thresh: int = 32          # 1..32
     autopull: bool = False
     pull_thresh: int = 32          # 1..32
-    fifo_join: str = "none"        # "none" | "tx" | "rx"
     in_base: int = 0
     out_base: int = 0
     out_count: int = 1             # 0..16
@@ -144,16 +143,14 @@ class Engine:
         self.enabled = on
         self.acc = 0
 
-    def restart(self):
-        self.pc, self.dly, self.acc, self.exec_word, self.waiting = 0, 0, 0, None, False
+    def restart(self, start_pc=0, pins=None):
+        """Host restart: control state only (matches pe_engine `restart`)."""
+        self.pc, self.dly, self.acc, self.exec_word, self.waiting = start_pc, 0, 0, None, False
+        if pins is not None:
+            self.prev_pins = pins
 
-    @property
-    def tx_depth(self):
-        return {"none": FIFO_DEPTH, "tx": 2 * FIFO_DEPTH, "rx": 0}[self.cfg.fifo_join]
-
-    @property
-    def rx_depth(self):
-        return {"none": FIFO_DEPTH, "tx": 0, "rx": 2 * FIFO_DEPTH}[self.cfg.fifo_join]
+    tx_depth = FIFO_DEPTH   # FIFO join was dropped for area (docs/isa.md decision 5)
+    rx_depth = FIFO_DEPTH
 
     def host_push(self, v):
         """Host writes TX FIFO. Returns False if full."""

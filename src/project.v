@@ -2,16 +2,16 @@
  * Copyright (c) 2026 Melvin Biju
  * SPDX-License-Identifier: Apache-2.0
  *
- * ProtoEmu - M1 top: fixed UART transmitter.
+ * ProtoEmu top: firmware-programmable protocol emulator (2 engines).
  *
- *   ui_in[0]    START  - rising edge sends the byte on uio_in
- *   ui_in[2:1]  BAUD   - 0: 115200, 1: 9600, 2: 1 000 000, 3: 921600 (at 50 MHz)
- *   uio_in[7:0] DATA   - byte to send (all uio pins are inputs)
- *   uo_out[0]   TX     - UART output, idles high
- *   uo_out[1]   BUSY   - high while a frame is being sent
- *
- * All inputs pass through 2-flop synchronizers (2 cycles latency).
- * Replaced by the programmable engine from M3 onward.
+ * Logical pins (docs/isa.md section 5):
+ *   P0-P7   uio[7:0]            bidirectional (push-pull or open-drain per pin)
+ *   P8-P12  in ui[4:0], out uo[4:0]   split pins
+ *   P13     out uo[5]
+ *   P14     out uo[6]           (or the host IRQ line, global CFG bit 0)
+ * Host SPI target (mode 0, SCK <= clk/10):
+ *   ui[7] CS_N, ui[6] SCK, ui[5] MOSI, uo[7] MISO
+ * All inputs go through 2-flop synchronizers.
  */
 
 `default_nettype none
@@ -27,41 +27,24 @@ module tt_um_melvi_n_10_protoemu (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  // --- synchronize async pins -------------------------------------------
-  wire [2:0] ui_s;
-  wire [7:0] data_s;
-  pe_sync #(.W(3)) sync_ui   (.clk(clk), .rst_n(rst_n), .d(ui_in[2:0]), .q(ui_s));
-  pe_sync #(.W(8)) sync_data (.clk(clk), .rst_n(rst_n), .d(uio_in),     .q(data_s));
+  wire [12:0] pins_s;
+  wire [2:0]  host_s;   // {cs_n, sck, mosi}
+  pe_sync #(.W(13)) sync_pins (.clk(clk), .rst_n(rst_n), .d({ui_in[4:0], uio_in}), .q(pins_s));
+  pe_sync #(.W(3))  sync_host (.clk(clk), .rst_n(rst_n), .d(ui_in[7:5]), .q(host_s));
 
-  // --- rising-edge detect on START --------------------------------------
-  reg start_d;
-  always @(posedge clk) begin
-    if (!rst_n) start_d <= 1'b0;
-    else        start_d <= ui_s[0];
-  end
-  wire start_pulse = ui_s[0] & ~start_d;
+  wire [15:0] pins_out, pins_oe;
+  wire        miso, irq, irq_on_p14;
 
-  // --- baud select (cycles per bit at 50 MHz) ---------------------------
-  reg [12:0] divisor;
-  always @(*) begin
-    case (ui_s[2:1])
-      2'd0:    divisor = 13'd434;   // 115200 (+0.0016%)
-      2'd1:    divisor = 13'd5208;  // 9600   (+0.0064%)
-      2'd2:    divisor = 13'd50;    // 1 Mbaud (exact)
-      default: divisor = 13'd54;    // 921600 (+0.47%)
-    endcase
-  end
+  pe_core u_core (
+      .clk(clk), .rst_n(rst_n),
+      .pins_in({3'b000, pins_s}), .pins_out(pins_out), .pins_oe(pins_oe),
+      .host_sck(host_s[1]), .host_mosi(host_s[0]), .host_csn(host_s[2]),
+      .host_miso(miso), .irq_out(irq), .irq_on_p14(irq_on_p14));
 
-  wire tx, busy;
-  uart_tx u_tx (
-      .clk(clk), .rst_n(rst_n), .divisor(divisor),
-      .start(start_pulse), .data(data_s), .tx(tx), .busy(busy)
-  );
+  assign uio_out = pins_out[7:0];
+  assign uio_oe  = pins_oe[7:0];
+  assign uo_out  = {miso, (irq_on_p14 ? irq : pins_out[14]), pins_out[13:8]};
 
-  assign uo_out  = {6'b0, busy, tx};
-  assign uio_out = 8'd0;
-  assign uio_oe  = 8'd0;
-
-  wire _unused = &{ena, ui_in[7:3], 1'b0};
+  wire _unused = &{ena, pins_out[15], pins_oe[15:8], 1'b0};
 
 endmodule

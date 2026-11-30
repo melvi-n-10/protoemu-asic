@@ -1,25 +1,31 @@
 ## How it works
 
-ProtoEmu is a firmware-programmable protocol emulator: small state machines with an
-instruction set built for reading and writing pins with cycle-exact timing, so protocols
-such as UART, SPI and I2C are implemented in software rather than fixed logic.
+ProtoEmu is a firmware-programmable protocol emulator. Two small engines run programs
+from a shared 32-instruction memory, using an instruction set built for reading and
+writing pins with cycle-exact timing, so protocols such as UART, SPI and I2C are
+implemented in software instead of fixed logic, and new protocols can be added after
+fabrication. Beyond an RP2040-PIO-style core, each engine has edge and pin-pattern waits
+with timeouts, clock-recovery `sync`, a small ALU, a programmable CRC unit, NRZI coding and
+bit-stuffing support (for USB and CAN).
 
-**Current status (milestone M1):** a fixed UART transmitter (8N1) that proves pin timing
-end to end. It is replaced by the programmable engine in later milestones.
+The host (the demo board's RP2350) loads programs and moves data over an SPI link.
+Full documentation: `docs/isa.md`, `docs/host_interface.md`, `docs/architecture.md`.
 
-| Pin | Function |
+| Pins | Function |
 |---|---|
-| `ui[0]` START | rising edge sends the byte on `uio[7:0]` |
-| `ui[2:1]` BAUD | 0: 115200, 1: 9600, 2: 1 000 000, 3: 921600 (50 MHz clock) |
-| `uio[7:0]` DATA | byte to send (inputs) |
-| `uo[0]` TX | UART output, idles high |
-| `uo[1]` BUSY | high while a frame is being sent |
+| `uio[7:0]` | protocol pins P0–P7, bidirectional, push-pull or open-drain |
+| `ui[4:0]` / `uo[4:0]` | protocol pins P8–P12 (separate input and output) |
+| `uo[5]`, `uo[6]` | protocol outputs P13, P14 (or host IRQ on `uo[6]`) |
+| `ui[7:5]`, `uo[7]` | host SPI: CS_N, SCK, MOSI, MISO (mode 0, ≤ clk/10) |
 
 ## How to test
 
-Run the clock at 50 MHz. Release reset, set BAUD and DATA, then raise START. Connect
-`uo[0]` to a USB-UART adapter's RX at the chosen baud; each START rising edge sends one byte.
+Clock at 50 MHz. From the RP2350, use `sw/pe_host.py` over SPI: read the ID register
+(`0x50454D32`), load `sw/examples/uart_tx.pe`, configure engine 0 with
+`clkdiv = 50e6 / (8 * 115200)`, `out_base = set_base = 8`, start it and push bytes. They
+appear on `uo[0]` at 115200 baud.
 
 ## External hardware
 
-A 3.3 V USB-UART adapter (for example on a Pmod) to receive the bytes.
+A USB-UART adapter for the UART examples; pull-up resistors (e.g. 4.7 kΩ) on `uio[0]`
+and `uio[1]` for I2C. Any 3.3 V SPI, I2C or UART device can be connected to the protocol pins.

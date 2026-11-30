@@ -17,6 +17,8 @@ module pe_engine (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        en,
+    input  wire        restart,             // host restart: PC <- start_pc, clear delay/divider/exec/wait
+    input  wire [4:0]  start_pc,
 
     // ---- configuration (see EngineConfig in the model) ----
     input  wire [23:0] cfg_clkdiv,          // 16.8
@@ -571,6 +573,10 @@ module pe_engine (
       r_crc <= 32'd0; r_crc_on <= 1'b0; r_run <= 4'd0; r_run_last <= 1'b0;
       r_nrzi_tx_level <= 1'b1; r_nrzi_rx_prev <= 1'b1;
       r_out_val <= 16'd0; r_out_en <= 16'd0; r_prev_pins <= 16'd0;
+    end else if (restart) begin
+      // Engine.restart(): only control state is reset; registers, FIFOs, pins keep values
+      r_pc <= start_pc; r_dly <= 6'd0; r_acc <= 25'd0;
+      r_exec_valid <= 1'b0; r_waiting <= 1'b0; r_prev_pins <= pins;
     end else begin
       r_pc <= n_pc; r_x <= n_x; r_y <= n_y; r_isr <= n_isr; r_osr <= n_osr;
       r_isr_count <= n_isr_count; r_osr_count <= n_osr_count;

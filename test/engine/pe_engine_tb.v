@@ -71,7 +71,7 @@ module pe_engine_tb (
   wire [2:0]  tx_level3, rx_level3;
 
   pe_engine dut (
-      .clk(clk), .rst_n(rst_n), .en(en),
+      .clk(clk), .rst_n(rst_n), .en(en), .restart(1'b0), .start_pc(5'd0),
       .cfg_clkdiv(cfg_clkdiv),
       .cfg_wrap_bottom(cfg_wrap_bottom),
       .cfg_wrap_top(cfg_wrap_top),
