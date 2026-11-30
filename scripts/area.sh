@@ -6,4 +6,4 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 TOP=$(grep -oP 'top_module:\s*"\K[^"]+' info.yaml)
 SRCS=$(grep -oP '^\s*-\s*"\K[^"]+\.s?v' info.yaml | sed 's#^#src/#' | tr '\n' ' ')
-yosys -q -p "read_verilog -sv $SRCS; synth -top $TOP; tee -o /dev/stdout stat" | grep -E 'Number of cells|[$]_'
+yosys -q -p "read_verilog -sv $SRCS; synth -flatten -top $TOP; tee -o /dev/stdout stat" | grep -E 'Number of cells|[$]_'

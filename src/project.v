@@ -2,11 +2,16 @@
  * Copyright (c) 2026 Melvin Biju
  * SPDX-License-Identifier: Apache-2.0
  *
- * ProtoEmu - M0 placeholder top.
- * An 8-bit counter on uo_out that only advances while ui_in[0] is high.
- * Its only purpose is to prove the template flow end-to-end (RTL test,
- * GDS, precheck, gate-level test) with a design that really uses rst_n.
- * Replaced by the protocol engine from M1 onward.
+ * ProtoEmu - M1 top: fixed UART transmitter.
+ *
+ *   ui_in[0]    START  - rising edge sends the byte on uio_in
+ *   ui_in[2:1]  BAUD   - 0: 115200, 1: 9600, 2: 1 000 000, 3: 921600 (at 50 MHz)
+ *   uio_in[7:0] DATA   - byte to send (all uio pins are inputs)
+ *   uo_out[0]   TX     - UART output, idles high
+ *   uo_out[1]   BUSY   - high while a frame is being sent
+ *
+ * All inputs pass through 2-flop synchronizers (2 cycles latency).
+ * Replaced by the programmable engine from M3 onward.
  */
 
 `default_nettype none
@@ -22,21 +27,41 @@ module tt_um_melvi_n_10_protoemu (
     input  wire       rst_n     // reset_n - low to reset
 );
 
-  reg [7:0] count;
+  // --- synchronize async pins -------------------------------------------
+  wire [2:0] ui_s;
+  wire [7:0] data_s;
+  pe_sync #(.W(3)) sync_ui   (.clk(clk), .rst_n(rst_n), .d(ui_in[2:0]), .q(ui_s));
+  pe_sync #(.W(8)) sync_data (.clk(clk), .rst_n(rst_n), .d(uio_in),     .q(data_s));
 
-  // Synchronous reset: ASIC flops power up in an unknown state.
+  // --- rising-edge detect on START --------------------------------------
+  reg start_d;
   always @(posedge clk) begin
-    if (!rst_n)
-      count <= 8'd0;
-    else if (ui_in[0])
-      count <= count + 8'd1;
+    if (!rst_n) start_d <= 1'b0;
+    else        start_d <= ui_s[0];
+  end
+  wire start_pulse = ui_s[0] & ~start_d;
+
+  // --- baud select (cycles per bit at 50 MHz) ---------------------------
+  reg [12:0] divisor;
+  always @(*) begin
+    case (ui_s[2:1])
+      2'd0:    divisor = 13'd434;   // 115200 (+0.0016%)
+      2'd1:    divisor = 13'd5208;  // 9600   (+0.0064%)
+      2'd2:    divisor = 13'd50;    // 1 Mbaud (exact)
+      default: divisor = 13'd54;    // 921600 (+0.47%)
+    endcase
   end
 
-  assign uo_out  = count;
+  wire tx, busy;
+  uart_tx u_tx (
+      .clk(clk), .rst_n(rst_n), .divisor(divisor),
+      .start(start_pulse), .data(data_s), .tx(tx), .busy(busy)
+  );
+
+  assign uo_out  = {6'b0, busy, tx};
   assign uio_out = 8'd0;
   assign uio_oe  = 8'd0;
 
-  // List all unused inputs to prevent warnings
-  wire _unused = &{ena, ui_in[7:1], uio_in, 1'b0};
+  wire _unused = &{ena, ui_in[7:3], 1'b0};
 
 endmodule
