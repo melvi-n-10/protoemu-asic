@@ -1,6 +1,7 @@
 ; UART RX, 8N1. Clock divider: 8 ticks per bit. IN_BASE = JMP_PIN = RX pin.
 ; ISR shifts right; the received byte ends up in ISR[31:24].
 .program uart_rx
+    wait 1 pin 0          ; synchronizers reset to 0: wait for the idle-high line first
 .wrap_target
 start:
     wait 0 pin 0 sync     ; falling edge of the start bit, divider realigned

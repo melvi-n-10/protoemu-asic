@@ -106,9 +106,9 @@ bit-reverse (`::`). Invert covers the final XOR of CRC-16 and CRC-32.
 
 ### `ALU` ops
 
-`ADD` (signed imm), `CMPEQ` (Z = dst == imm), `CMPLT` (Z = dst < imm, unsigned),
-`AND` (dst &= imm, zero-extended). The result is written to X or Y, except for the compares,
-which only set `Z`.
+`ADD` (signed imm), `CMPEQ` (Z = dst == sign-extended imm), `CMPLT` (Z = dst < imm,
+unsigned, zero-extended), `AND` (dst &= imm, zero-extended). `ADD` and `AND` write X or Y and
+set `Z` when the result is 0; the compares only set `Z`.
 
 ## 5. Pins
 
@@ -128,12 +128,14 @@ it. This avoids two engines fighting over a pin, and lets one engine's line code
 (section 7) drive its data pin. Each engine sees pins through its own `IN_BASE`,
 `OUT_BASE / OUT_COUNT`, `SET_BASE / SET_COUNT`, `SIDE_BASE / SIDE_COUNT` and `JMP_PIN`.
 Inputs pass through 2-flop synchronizers (2 cycles of latency, documented and
-modelled).
+modelled). Synchronizers reset to 0, so firmware for an idle-high line must wait for
+it to read 1 before looking for a falling edge (found by the reference model, see `uart_rx.pe`).
 
 ## 6. CRC engine (per engine)
 
 Fed one bit at a time by bits leaving OSR towards pins and/or bits entering ISR from pins
-(`CRC_CFG.feed`). Programmable polynomial (up to 32 bits), width, seed and bit order (normal
+(`CRC_CFG.feed`). Only 1-bit `OUT PINS, 1` and `IN PINS, 1` feed the CRC (protocols with a CRC
+move one bit per instruction anyway, and this keeps the CRC logic to one bit per cycle). Programmable polynomial (up to 32 bits), width, seed and bit order (normal
 or reflected). Read the result with `MOV X, CRC` or `MOV X, ~CRC`. One engine covers
 USB CRC5 and CRC16, Ethernet CRC32, CAN CRC15 and Dallas CRC8 with no extra firmware cost.
 
@@ -180,6 +182,7 @@ bit:
 **UART RX** (divider = 8 ticks per bit; the edge wait realigns timing every byte):
 
 ```
+    wait 1 pin 0          ; synchronizers reset to 0: wait for the idle line first
 start:
     wait 0 pin 0 sync     ; falling edge of the start bit, divider realigned
     set x, 7 [10]         ; skip to the middle of data bit 0 (about 1.5 bits)
@@ -214,3 +217,49 @@ frame_err:
    The JMP address field keeps 6 bits so a 64-word memory stays possible without an ISA change.
 2. **24-bit instructions** as specified above.
 3. Stretch goals: **USB low speed first, then CAN**. 10BASE-T is dropped.
+
+## 11. Cycle-level semantics (contract between RTL and the Python model)
+
+All times are in system clock cycles. `model/pe_model.py` implements exactly this.
+
+1. **Divider.** Each engine has a 24-bit phase accumulator `acc` (16.8 format), cleared on
+   enable or restart. Every cycle: `acc += 1.0`; if `acc >= CLKDIV` the cycle is a *tick* and
+   `acc -= CLKDIV`. A `CLKDIV` below 1.0 is treated as 1.0.
+2. **Delay.** After an instruction completes with delay `d`, the engine skips `d` ticks, then
+   evaluates the next instruction on the following tick.
+3. **Evaluation.** With no delay pending, the current instruction is evaluated on every tick.
+   A `WAIT` is also evaluated on every non-tick cycle, so short pulses and edges are never
+   missed. A stalled instruction leaves the PC unchanged and does not start its delay.
+4. **Side-set** is driven on every cycle on which the instruction is evaluated, including
+   stalled ones. Side-set wins over `OUT`/`SET`/`MOV` on the same pin.
+5. **WAIT.**
+   - Edge sources compare this cycle's synchronized pin with the previous cycle's.
+   - With `sync`, completion also sets `acc = SYNC_LOAD`.
+   - With `timeout` and `TIMEOUT != 0`, a counter starts at the first evaluation and counts
+     ticks; reaching `TIMEOUT` completes the wait with `TO = 1`. Otherwise `TO = 0` on completion.
+6. **Events** are registered. Changes from `EVT`, and clears from a consuming `WAIT` or `JMP evt`,
+   become visible on the next cycle. `EVT pulse` makes the flag visible for exactly one cycle.
+   The `irq` bit also sets the matching bit in the host-visible IRQ register (cleared by the host).
+7. **Autopull.** `OUT` with autopull, when `osr_count >= PULL_THRESH`: if the TX FIFO is empty the
+   instruction stalls; otherwise OSR is refilled and the shift happens in the same cycle.
+8. **Autopush.** `IN` with autopush stalls if `isr_count + n >= PUSH_THRESH` and the RX FIFO is
+   full. Otherwise it shifts, and if the count reaches the threshold it pushes in the same cycle.
+9. **PUSH / PULL.** A blocking push or pull stalls on a full or empty FIFO. A non-blocking push to a
+   full FIFO drops the data. A non-blocking pull from an empty FIFO copies X into OSR. Either way
+   the shift count is reset. `iffull`/`ifempty` make the instruction a no-op unless the threshold
+   is reached.
+10. **Pins written by OUT and MOV.** `OUT PINS` and `MOV PINS` write `OUT_COUNT` pins from
+    `OUT_BASE`. Bit 0 goes through the line coder (NRZI if enabled) and the bit-stuff run counter
+    (if `STUFF_PATH = tx`). `SET PINS` bypasses the coder and sets the NRZI level directly (for
+    SE0 or idle states).
+11. **IN PINS** reads 16 pins rotated so `IN_BASE` is bit 0. Bit 0 is NRZI-decoded if enabled, and
+    updates the run counter if `STUFF_PATH = rx`. With `DESTUFF` set, a bit read while
+    `RUN == STUFF_LEN` is dropped: no shift into ISR, no CRC feed.
+12. **Run counter.** Mode *ones*: a 1 adds one and a 0 clears it. Mode *same*: a bit equal to the
+    previous bit adds one, otherwise the count restarts at 1. It saturates at 15.
+13. **STATUS** (for `MOV x, STATUS`): bits 7:0 event flags, 11:8 TX FIFO level, 15:12 RX FIFO
+    level, 16 `Z`, 17 `TO`. Other bits are 0.
+14. **JMP.** `X--` and `Y--` test before decrementing and always decrement. `JMP evt n` consumes
+    the flag when it jumps.
+15. **EXEC.** `OUT EXEC` and `MOV EXEC` make the given word the next instruction evaluated. The PC
+    does not advance past it unless it is a taken jump.

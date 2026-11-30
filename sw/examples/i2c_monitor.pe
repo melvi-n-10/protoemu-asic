@@ -1,0 +1,15 @@
+; I2C bus monitor: reports START (event 1) and STOP (event 2) to the host.
+; IN_BASE bit 0 = SDA, bit 1 = SCL. JMP_PIN = SDA.
+.program i2c_monitor
+idle:
+    wait 1 pattern 0b11, 0b11   ; bus idle: SCL = 1, SDA = 1
+    wait 1 pattern 0b11, 0b10   ; START: SDA falls while SCL stays high
+    evt set 1 irq
+look:
+    wait 1 pattern 0b11, 0b10   ; SCL high with SDA low: a STOP may follow
+    wait 0 pattern 0b11, 0b10   ; leave that state ...
+    jmp pin, stop               ; ... SDA rose first: STOP
+    jmp look                    ; ... SCL fell first: just a data bit
+stop:
+    evt set 2 irq
+    jmp idle

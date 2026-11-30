@@ -3,7 +3,7 @@
 Entry for the Jane Street Protocol Emulator ASIC competition (Tiny Tapeout, IHP 130 nm CMOS5L, 8x4 tiles).
 Firmware-programmable pin engines that bit-bang UART, SPI, I2C and protocols the chip was never designed for.
 
-**Status:** M0, template flow bring-up with a placeholder counter.
+**Status:** M2: ISA v0.2 specified, assembler and cycle-accurate Python reference model done; tape-out placeholder is a fixed UART TX (M1).
 
 ## Quick start (WSL2)
 
@@ -12,7 +12,7 @@ bash scripts/setup_wsl.sh          # one time
 source ~/venvs/tt/bin/activate
 cd test && make -B                 # RTL tests (cocotb + Icarus)
 cd .. && bash scripts/area.sh      # rough cell count (budget ~32K)
-python -m pytest -q sw             # assembler tests
+python -m pytest -q sw model       # assembler + reference model tests
 python sw/pe_asm.py sw/examples/uart_tx.pe   # assemble a program
 ```
 

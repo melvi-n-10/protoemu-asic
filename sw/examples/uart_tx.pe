@@ -1,6 +1,8 @@
 ; UART TX, 8N1, LSB first. Clock divider: 8 ticks per bit.
 ; OUT_BASE = SET_BASE = TX pin, OUT_COUNT = SET_COUNT = 1, OSR shifts right.
 .program uart_tx
+    set pindirs, 1        ; TX is an output
+    set pins, 1           ; line idles high
 .wrap_target
     pull block            ; wait for a byte from the host
     set x, 7

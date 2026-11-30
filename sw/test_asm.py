@@ -100,5 +100,5 @@ def test_program_too_long():
 
 def test_labels_and_wrap():
     p = assemble(open(os.path.join(HERE, "examples", "uart_rx.pe")).read())
-    assert p.labels["start"] == 0 and p.labels["bit"] == 2
-    assert p.wrap_bottom == 0 and p.wrap_top == len(p.words) - 1
+    assert p.labels["start"] == 1 and p.labels["bit"] == 3
+    assert p.wrap_bottom == 1 and p.wrap_top == len(p.words) - 1
