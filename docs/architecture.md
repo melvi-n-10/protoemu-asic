@@ -71,9 +71,9 @@ Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ ma
 
 | Protocol | How | Milestone |
 |---|---|---|
-| UART TX/RX, any baud | firmware; `sync` realigns RX each byte | M4 |
-| SPI modes 0–3, controller and target | firmware with side-set SCK; target uses edge `WAIT` | M4 |
-| I2C 100/400 kHz, controller and target | open-drain pins, pattern `WAIT` for START/STOP, timeout for stretching | M4 |
+| UART TX/RX, any baud | **done** (TX + RX on two engines at once, 115200 from 50 MHz) | M4 |
+| SPI modes 0–3, controller and target | mode 0 controller **done**; other modes and target pending | M4 |
+| I2C 100/400 kHz, controller and target | **controller done** (`i2c_controller.pe`: repeated START, NACK, clock stretching, tested against a target model); bus monitor done; target role pending | M4 |
 | JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
 | USB low speed (1.5 Mbit/s) | NRZI + stuff condition + CRC5/16 + `sync`; external D+/D- PHY on a Pmod | M5 stretch |
 | CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |

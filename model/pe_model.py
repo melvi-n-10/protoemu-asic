@@ -295,7 +295,7 @@ class Engine:
 
         word = self.exec_word if self.exec_word is not None else self.imem[self.pc]
         op = (word >> 20) & 0xF
-        if tick or op == 1:
+        if tick or (op == 1 and self.waiting):   # isa.md 11.3: stalled WAITs poll every cycle
             self._evaluate(word, op, tick, pins, time)
         self.prev_pins = pins
 

@@ -259,7 +259,7 @@ module pe_engine (
     end else begin
       word      = r_exec_valid ? r_exec_word : instr;
       op        = word[23:20];
-      if (tick || op == 4'd1) begin
+      if (tick || (op == 4'd1 && r_waiting)) begin   // isa.md 11.3
         ds         = word[19:14];
         o          = word[13:0];
         delay_bits = 3'd6 - {1'b0, cfg_side_count};

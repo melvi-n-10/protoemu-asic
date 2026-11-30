@@ -252,8 +252,19 @@ def test_wait_without_sync_latency_varies():
 
 def test_wait_catches_one_cycle_pulse_between_ticks():
     s, e, _ = setup("wait 1 gpio 4\nset x, 9", clkdiv=50 << 8)
-    run(s, 200, lambda t, o: (1 << 4) if t == 13 else 0)
+    run(s, 300, lambda t, o: (1 << 4) if t == 83 else 0)   # after the first tick (cycle 49)
     assert e.x == 9
+
+
+def test_already_true_wait_costs_one_tick_at_any_divider():
+    for div in (1, 3, 8):
+        s, e, _ = setup("set x, 1\nwait 0 gpio 4\nset x, 2\nset x, 3\nwait 1 gpio 15", clkdiv=div << 8)
+        ticks = []
+        for t in range(10 * div):
+            s.step(0)
+            ticks.append(e.x)
+        # set x,1 / wait / set x,2 / set x,3 : one instruction per tick
+        assert ticks[3 * div - 1] == 2 and ticks[4 * div - 1] == 3, (div, ticks)
 
 
 def test_wait_edge_needs_a_real_edge():

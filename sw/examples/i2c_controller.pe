@@ -1,0 +1,50 @@
+; I2C controller (100 / 400 kHz) with clock stretching. 29 of 32 words.
+;
+; Pins: P0 = SDA, P1 = SCL, both open-drain (global OPEN_DRAIN = 0b11), pull-ups on the board.
+; Config: out_base = 0, out_count = 1 (SDA), set_base = 1, set_count = 1 (SCL),
+;         in_base = 0 (bit 0 = SDA, bit 1 = SCL), OSR and ISR shift LEFT (MSB first),
+;         clkdiv = clk / (16 * f_scl)  (31.25 for 100 kHz, 7.8125 for 400 kHz at 50 MHz).
+;
+; Host command words (TX FIFO), see i2c_* helpers in sw/pe_host.py:
+;   [31:30] = 1 START, 2 STOP, 3 repeated START
+;   [31:30] = 0 byte: [29:21] = 9 bits sent MSB first. Write: data,1 (1 releases SDA for
+;             the target's ACK). Read: 0xFF,ack (0 = ACK, 1 = NACK for the last byte).
+; Every byte pushes one RX word: [8:1] = byte on the bus, [0] = ACK bit (0 = ACK).
+.program i2c_controller
+    set pins, 1                ; SCL value = released (before enabling the driver!)
+    mov pins, ~null            ; SDA value = released
+    set pindirs, 1             ; SCL open-drain enabled: bus stays idle
+    mov pindirs, ~null         ; SDA open-drain enabled
+.wrap_target
+cmd:
+    pull
+    out x, 2
+    jmp !x, byte
+    cmpeq x, 1
+    jmp z, start
+    cmpeq x, 2
+    jmp z, stop
+rstart:                        ; repeated START: SDA high, SCL high, then START
+    mov pins, ~null [7]
+    set pins, 1     [7]
+start:
+    mov pins, null  [7]        ; SDA falls while SCL is high
+    set pins, 0     [7]        ; SCL low
+    jmp cmd
+stop:
+    mov pins, null  [7]        ; SDA low while SCL low
+    set pins, 1     [7]        ; SCL high
+    wait 1 pin 1               ; (target may stretch)
+    mov pins, ~null [7]        ; SDA rises while SCL is high
+    jmp cmd
+byte:
+    set x, 8                   ; 9 bits: 8 data + ACK
+bit:
+    out pins, 1     [3]        ; SDA changes while SCL is low
+    set pins, 1     [3]        ; release SCL
+    wait 1 pin 1               ; clock stretching: wait until SCL really is high
+    in pins, 1      [2]        ; sample SDA in the middle of SCL high
+    set pins, 0     [2]        ; SCL low
+    jmp x--, bit
+    push                       ; [8:1] byte, [0] ACK
+.wrap

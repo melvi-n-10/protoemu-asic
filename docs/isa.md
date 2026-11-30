@@ -232,9 +232,13 @@ All times are in system clock cycles. `model/pe_model.py` implements exactly thi
    `acc -= CLKDIV`. A `CLKDIV` below 1.0 is treated as 1.0.
 2. **Delay.** After an instruction completes with delay `d`, the engine skips `d` ticks, then
    evaluates the next instruction on the following tick.
-3. **Evaluation.** With no delay pending, the current instruction is evaluated on every tick.
-   A `WAIT` is also evaluated on every non-tick cycle, so short pulses and edges are never
-   missed. A stalled instruction leaves the PC unchanged and does not start its delay.
+3. **Evaluation.** With no delay pending, the current instruction is evaluated on every tick,
+   so every instruction, including a `WAIT` whose condition is already true, costs at least one
+   tick whatever the divider. Once a `WAIT` has stalled, it is also re-evaluated on every
+   non-tick cycle, so pulses and edges are caught within one clock and `sync` aligns to the edge
+   exactly. A stalled instruction leaves the PC unchanged and does not start its delay.
+   (Changed in M4: an earlier rule let an already-true WAIT finish between ticks, which made
+   it cost 0 or 1 ticks depending on the divider; found by the I2C 100 kHz timing test.)
 4. **Side-set** is driven on every cycle on which the instruction is evaluated, including
    stalled ones. Side-set wins over `OUT`/`SET`/`MOV` on the same pin.
 5. **WAIT.**

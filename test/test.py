@@ -23,6 +23,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "sw"))
 from pe_asm import assemble  # noqa: E402
 from pe_host import GLOBAL, G_CFG, G_EVENTS, G_IRQ, G_IRQ_MASK, R_CLKDIV, R_PINS, R_DBG  # noqa: E402
 from pe_host import AsyncProtoEmuHost, ProtoEmuHost, fixed_16_8  # noqa: E402
+from pe_host import I2C_RSTART, I2C_START, I2C_STOP, i2c_read_byte, i2c_result, i2c_write_byte  # noqa: E402,E501
 
 CLK_NS = 20          # 50 MHz
 SPI_HALF = 6         # host SCK half period in clocks (SCK = clk/12)
@@ -336,3 +337,168 @@ async def test_rx_pop_one_word_per_transaction_loses_nothing(dut):
     got = [(await h.pop(0, 1))[0] for _ in range(3)]
     assert got == [11, 22, 33]
     assert (await h.status())["rx"][0] == 0
+
+
+# ----------------------------------------------------------------------------
+# I2C controller firmware against an independent I2C target model
+# ----------------------------------------------------------------------------
+class I2CTarget:
+    """EEPROM-like I2C target on the open-drain bus P0 = SDA, P1 = SCL.
+
+    Write: [addr+W, pointer, data...]. Read: [addr+R] returns mem[pointer++].
+    Holds SCL low for `stretch` cycles after every byte (clock stretching)."""
+
+    def __init__(self, board, addr=0x50, stretch=0):
+        self.b, self.addr, self.stretch = board, addr, stretch
+        self.mem = [0] * 256
+        self.ptr = 0
+        self.log = []
+
+    async def run(self, dut):
+        prev_scl = prev_sda = 1
+        state, bits, byte, out = "idle", 0, 0, 0
+        sda_drv = scl_hold = 0
+        first = acked = master_ack = False
+        while True:
+            await FallingEdge(dut.clk)
+            oe = int(dut.uio_oe.value)
+            scl = 0 if (oe >> 1) & 1 or scl_hold else 1
+            sda = 0 if oe & 1 or sda_drv else 1
+            scl_hold = max(scl_hold - 1, 0)
+            self.b.set_in(0, sda)
+            self.b.set_in(1, scl)
+            if prev_scl and scl and prev_sda and not sda:          # START / repeated START
+                state, bits, byte, sda_drv = "addr", 0, 0, 0
+                self.log.append("S")
+            elif prev_scl and scl and not prev_sda and sda:        # STOP
+                state, sda_drv = "idle", 0
+                self.log.append("P")
+            elif not prev_scl and scl:                             # SCL rising: sample
+                bits += 1
+                if state in ("addr", "write") and bits <= 8:
+                    byte = (byte << 1) | sda
+                if state == "read" and bits == 9:
+                    master_ack = sda == 0
+            elif prev_scl and not scl:                             # SCL falling: drive
+                if state in ("addr", "write"):
+                    if bits == 8:
+                        acked = (byte >> 1) == self.addr if state == "addr" else True
+                        sda_drv = int(acked)
+                    elif bits == 9:
+                        sda_drv = 0
+                        if state == "addr":
+                            if not acked:
+                                state = "ignore"
+                            elif byte & 1:
+                                state, out = "read", self.mem[self.ptr]
+                                self.ptr = (self.ptr + 1) & 255
+                                sda_drv = int(not (out >> 7) & 1)
+                            else:
+                                state, first = "write", True
+                        elif first:
+                            self.ptr, first = byte, False
+                        else:
+                            self.mem[self.ptr] = byte
+                            self.ptr = (self.ptr + 1) & 255
+                        bits, byte = 0, 0
+                        scl_hold = self.stretch
+                elif state == "read":
+                    if 1 <= bits <= 7:
+                        sda_drv = int(not (out >> (7 - bits)) & 1)
+                    elif bits == 8:
+                        sda_drv = 0
+                    elif bits == 9:
+                        bits = 0
+                        if master_ack:
+                            out = self.mem[self.ptr]
+                            self.ptr = (self.ptr + 1) & 255
+                            sda_drv = int(not (out >> 7) & 1)
+                        else:
+                            state = "ignore"
+                        scl_hold = self.stretch
+            prev_scl, prev_sda = scl, sda
+
+
+async def i2c_setup(dut, f_scl, stretch=0):
+    b = await boot(dut)
+    h = b.host
+    p = example("i2c_controller.pe")
+    await h.load(p.words)
+    await h.configure(0, p, clkdiv=50e6 / (16 * f_scl), out_base=0, out_count=1,
+                      set_base=1, set_count=1, in_base=0,
+                      out_shift_right=False, in_shift_right=False)
+    await h.set_pins(owner_e1=0, open_drain=0b11)
+    t = I2CTarget(b, stretch=stretch)
+    cocotb.start_soon(t.run(dut))
+    await h.start(0)
+    return b, h, t
+
+
+async def i2c_transfer(dut, h, words):
+    """Feed command words through the 4-deep TX FIFO; return one result per byte word."""
+    n_bytes = sum(1 for w in words if w >> 30 == 0)
+    todo, results = list(words), []
+    for _ in range(2000):
+        st = await h.status()
+        if st["rx"][0]:
+            results += await h.pop(0, st["rx"][0])
+        if todo and st["tx"][0] < 4:
+            k = min(4 - st["tx"][0], len(todo))
+            await h.push(0, todo[:k])
+            todo = todo[k:]
+        if not todo and len(results) == n_bytes and st["tx"][0] == 0:
+            await ClockCycles(dut.clk, 2000)      # let the final STOP finish
+            return [i2c_result(r) for r in results]
+        await ClockCycles(dut.clk, 200)
+    raise AssertionError(f"I2C transfer did not finish: {len(results)}/{n_bytes} results")
+
+
+@cocotb.test()
+async def test_i2c_controller_write_then_read_400khz_with_stretching(dut):
+    """Write 3 bytes to an EEPROM-like target, read them back with a repeated START.
+    The target stretches SCL for 100 cycles after every byte."""
+    b, h, t = await i2c_setup(dut, 400e3, stretch=100)
+    data = [0xDE, 0xAD, 0xBE]
+    r = await i2c_transfer(dut, h, [I2C_START, i2c_write_byte(0x50 << 1), i2c_write_byte(0x10)]
+                           + [i2c_write_byte(d) for d in data] + [I2C_STOP])
+    assert all(ack for _, ack in r), r
+    assert t.mem[0x10:0x13] == data
+    r = await i2c_transfer(dut, h, [I2C_START, i2c_write_byte(0x50 << 1), i2c_write_byte(0x10),
+                                    I2C_RSTART, i2c_write_byte(0x50 << 1 | 1),
+                                    i2c_read_byte(), i2c_read_byte(), i2c_read_byte(nack=True),
+                                    I2C_STOP])
+    assert [v for v, _ in r[3:]] == data
+    assert [ack for _, ack in r] == [True, True, True, True, True, False]
+    assert t.log == ["S", "P", "S", "S", "P"]
+
+
+@cocotb.test()
+async def test_i2c_controller_wrong_address_is_nacked(dut):
+    b, h, t = await i2c_setup(dut, 400e3)
+    r = await i2c_transfer(dut, h, [I2C_START, i2c_write_byte(0x42 << 1), I2C_STOP])
+    assert r == [(0x84, False)]
+    assert t.log == ["S", "P"]
+
+
+@cocotb.test()
+async def test_i2c_controller_100khz_timing(dut):
+    """At 100 kHz the SCL period is 500 clocks (10 us) with no stretching."""
+    b, h, t = await i2c_setup(dut, 100e3)
+    rises = []
+
+    async def watch():
+        prev, n = 1, 0
+        while True:
+            await FallingEdge(dut.clk)
+            n += 1
+            scl = 0 if (int(dut.uio_oe.value) >> 1) & 1 else 1
+            if scl and not prev:
+                rises.append(n)
+            prev = scl
+    w = cocotb.start_soon(watch())
+    r = await i2c_transfer(dut, h, [I2C_START, i2c_write_byte(0x50 << 1), i2c_write_byte(0x00),
+                                    i2c_write_byte(0x5A), I2C_STOP])
+    w.cancel()
+    assert all(ack for _, ack in r) and t.mem[0] == 0x5A
+    periods = [b2 - a for a, b2 in zip(rises, rises[1:]) if b2 - a < 600]   # within a byte
+    assert periods and all(abs(p - 500) <= 2 for p in periods), periods[:12]

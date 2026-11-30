@@ -167,3 +167,22 @@ class AsyncProtoEmuHost(ProtoEmuHost):
     def __getattr__(self, name):
         op = _OPS[name]
         return lambda *a, **k: _run_async(self.xfer, op(*a, **k))
+
+
+# ---- I2C controller helpers (sw/examples/i2c_controller.pe) -------------------
+I2C_START, I2C_STOP, I2C_RSTART = 1 << 30, 2 << 30, 3 << 30
+
+
+def i2c_write_byte(b):
+    """TX word: send b, then release SDA for the target's ACK."""
+    return ((b & 0xFF) << 1 | 1) << 21
+
+
+def i2c_read_byte(nack=False):
+    """TX word: release SDA for 8 data bits, then send ACK (or NACK for the last byte)."""
+    return (0xFF << 1 | int(nack)) << 21
+
+
+def i2c_result(word):
+    """RX word -> (byte, acked)."""
+    return (word >> 1) & 0xFF, (word & 1) == 0
