@@ -30,3 +30,8 @@ webtalk*
 # Formal
 formal/*/
 !formal/*.sby
+
+# engine differential test
+test/engine/sim_build/
+test/engine/*.result.xml
+.pytest_cache/

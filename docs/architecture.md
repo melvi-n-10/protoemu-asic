@@ -87,9 +87,9 @@ clock-tree buffers and timing repair.
 | Block | Estimate (cells) | Actual |
 |---|---|---|
 | Instruction memory, 32 × 24 flops, 4 read ports | ~3 800 | 3 825 (Yosys generic) |
-| Engine core × 4 (decode, X/Y, ISR/OSR, divider, delay) | ~2 000 each → 8 000 | — |
-| FIFOs × 4 (2 × 4 × 32 each) | ~700 each → 2 800 | — |
-| CRC + NRZI + stuff × 4 | ~300 each → 1 200 | — |
+| Engine core × 4 (decode, X/Y, ISR/OSR, divider, delay) | ~2 000 each → 8 000 | **7 925 each** (M3, incl. CRC/NRZI/stuff) |
+| FIFOs × 4 (2 × 4 × 32 each) | ~700 each → 2 800 | 305 per FIFO → 610 per engine |
+| CRC + NRZI + stuff × 4 | ~300 each → 1 200 | included above (CRC alone ≈ 580) |
 | Pin crossbar + syncs | ~800 | — |
 | Host SPI + register file | ~1 200 | — |
 | **Total** | **~17 800** | — |
@@ -98,3 +98,33 @@ clock-tree buffers and timing repair.
 Headroom left (~4K cells against the 70 % target) goes first to deeper FIFOs or 64-word
 instruction memory if place and route allows. **Fallbacks if it doesn't fit:** 3 engines, or
 shallower FIFOs.
+
+### M3 finding (2026-12-01): the engine is 3.4× the estimate
+
+Yosys generic cells for one `pe_engine`: **7 925**. Ablation (cells saved by removing one feature):
+
+| Feature | Cells |
+|---|---|
+| fractional divider (25-bit accumulator) | 679 |
+| pin writes (OUT/MOV/SET/PINDIRS/side-set) | 634 |
+| CRC engine | 580 |
+| ALU | 475 |
+| OSR shift/extract | 372 |
+| WAIT timeout counter | 255 |
+| ISR shift/merge | 225 |
+| MOV invert / bit-reverse | 92 |
+| **rest: next-state muxing into ~310 flops, decode, conditions** | **≈ 4 600** |
+
+So 4 engines (≈ 31.7K) plus shared logic (≈ 7K) do not fit in 32 tiles. The engine-count
+decision was revisited: **2 engines** (decision 4 in `isa.md` §10).
+
+| Revised budget (2 engines) | Cells |
+|---|---|
+| 2 × engine | 15 850 |
+| 2 × (TX + RX FIFO) | 1 220 |
+| Instruction memory 32 × 24, 2 read ports | ~3 300 |
+| Events, pin crossbar + syncs, host SPI + registers (estimates) | ~2 500 |
+| **Total** | **~22 900 (≈ 72 % of 32K)** |
+
+M6 area pass candidates: share one CRC engine between engines, narrow the divider to 12.8,
+simplify next-state muxing for ISR/OSR/X/Y, drop rarely useful `MOV` paths.

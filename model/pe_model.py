@@ -20,7 +20,7 @@ from dataclasses import dataclass
 MASK32 = 0xFFFFFFFF
 IMEM_WORDS = 32
 NPINS = 16
-N_ENGINES = 4
+N_ENGINES = 2   # docs/isa.md decision 4 (area); events/pins keep room for 4
 FIFO_DEPTH = 4
 
 
@@ -111,6 +111,7 @@ class Engine:
         self.idx, self.imem, self.ev = idx, imem, events
         self.cfg = EngineConfig()
         self.tx_fifo, self.rx_fifo = deque(), deque()
+        self.hook = None   # optional callback(engine, word, done, tick, info) for coverage
         self.reset()
 
     # ---- host-side controls ---------------------------------------------
@@ -503,6 +504,8 @@ class Engine:
         if c.side_count:
             self._write_pins(c.side_base, c.side_count, ds >> delay_bits)
 
+        if self.hook:
+            self.hook(self, word, done, tick, locals())
         if not done:
             return
         self.exec_word = new_exec

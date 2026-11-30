@@ -6,7 +6,7 @@ then checked against the model.
 
 ## 1. Execution model
 
-- ProtoEmu has **4 engines** (E0 to E3). Each engine is a small state machine that runs
+- ProtoEmu has **2 engines** (E0, E1; a third if area allows, see section 10). Each engine is a small state machine that runs
   its own program from a shared **32-word instruction memory**.
 - Each engine has a **fractional clock divider** (16.8 format). An engine executes at
   most one instruction per divider *tick*. Divider = 1.0 means one instruction per
@@ -217,6 +217,10 @@ frame_err:
    The JMP address field keeps 6 bits so a 64-word memory stays possible without an ISA change.
 2. **24-bit instructions** as specified above.
 3. Stretch goals: **USB low speed first, then CAN**. 10BASE-T is dropped.
+4. **(M3, 2026-12-01) 2 engines, not 4.** The synthesized engine is ~7.9K cells, so 4 do not fit
+   (`architecture.md` §7). The ISA is unchanged; the third engine is the target if the M6 area
+   pass gets the engine to about 5K cells. Event flags, pin owner bits and the host map keep room
+   for 4 engines so nothing else changes if engines are added back.
 
 ## 11. Cycle-level semantics (contract between RTL and the Python model)
 
