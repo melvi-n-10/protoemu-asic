@@ -1,0 +1,17 @@
+; UART RX, 8N1. Clock divider: 8 ticks per bit. IN_BASE = JMP_PIN = RX pin.
+; ISR shifts right; the received byte ends up in ISR[31:24].
+.program uart_rx
+.wrap_target
+start:
+    wait 0 pin 0 sync     ; falling edge of the start bit, divider realigned
+    set x, 7 [10]         ; skip to the middle of data bit 0 (about 1.5 bits)
+bit:
+    in pins, 1 [6]
+    jmp x--, bit
+    jmp !pin, frame_err   ; stop bit must be high
+    push
+    jmp start
+frame_err:
+    evt set 0 irq         ; tell the host
+    wait 1 pin 0          ; wait for the line to return idle
+.wrap

@@ -12,6 +12,8 @@ bash scripts/setup_wsl.sh          # one time
 source ~/venvs/tt/bin/activate
 cd test && make -B                 # RTL tests (cocotb + Icarus)
 cd .. && bash scripts/area.sh      # rough cell count (budget ~32K)
+python -m pytest -q sw             # assembler tests
+python sw/pe_asm.py sw/examples/uart_tx.pe   # assemble a program
 ```
 
 The full ASIC flow (synthesis, place and route, timing, precheck, gate-level test) runs on GitHub Actions on every push.

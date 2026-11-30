@@ -1,0 +1,100 @@
+# ProtoEmu architecture (v0.2)
+
+## 1. Block diagram
+
+```
+                 ui_in[7:5] ──►┌──────────────┐◄── config / status registers
+   RP2350 host   (CS,SCK,MOSI) │  Host SPI    │──► instruction memory writes
+                 uo_out[7] ◄───│  target      │◄─► TX / RX FIFOs of each engine
+                   (MISO)      └──────────────┘
+                                      │
+          ┌──────────────── shared instruction memory (32 × 24) ───────────────┐
+          │                │                 │                 │                │
+     ┌────▼────┐      ┌────▼────┐       ┌────▼────┐       ┌────▼────┐           │
+     │ Engine 0│      │ Engine 1│       │ Engine 2│       │ Engine 3│   8 event flags,
+     │ PC X Y  │      │   ...   │       │   ...   │       │   ...   │   32-bit TIME counter
+     │ ISR OSR │      │         │       │         │       │         │
+     │ FIFOs   │      │         │       │         │       │         │
+     │ clk div │      │         │       │         │       │         │
+     │ CRC NRZI│      │         │       │         │       │         │
+     │ stuff   │      │         │       │         │       │         │
+     └────┬────┘      └────┬────┘       └────┬────┘       └────┬────┘
+          └────────────────┴───────┬─────────┴─────────────────┘
+                          ┌────────▼────────┐
+                          │ Pin crossbar:   │  per-pin owner, open-drain,
+                          │ 2-flop syncs in │  output enable
+                          └────────┬────────┘
+              P0–P7 = uio[7:0], P8–P12 = ui[4:0]/uo[4:0], P13–P14 = uo[6:5]
+```
+
+## 2. Clocking and reset
+
+- One clock domain: `clk` from the RP2350, 50 MHz target, raised to 60 MHz only if timing
+  closes with margin.
+- The host SPI (SCK up to about clk/4) is oversampled in the `clk` domain through
+  synchronizers. There is no second clock domain.
+- Synchronous active-low reset from `rst_n` on every flop. After reset all engines are
+  stopped, all pins are inputs, and instruction memory contents are undefined until
+  the host loads a program (the chip loses state when deselected on the demo board).
+
+## 3. Host interface (outline, fixed in M4)
+
+SPI mode 0, MSB first, one transaction per CS_N low period:
+`command byte, address byte, data...`. Commands: write register, read register, write
+instruction memory (auto-increment), push to an engine's TX FIFO, pop from an engine's RX FIFO,
+and read status (FIFO levels, events, PCs). The `sw/` host library wraps these for the
+RP2350 (MicroPython) and for simulation (cocotb).
+
+## 4. Per-engine configuration registers (outline)
+
+| Register | Contents |
+|---|---|
+| `CTRL` | enable, restart, divider restart |
+| `CLKDIV` | 16.8 divider |
+| `EXECCTRL` | `WRAP_TOP`, `WRAP_BOTTOM`, `JMP_PIN`, `SIDE_COUNT` |
+| `SHIFTCTRL` | ISR and OSR shift direction, autopush and autopull with thresholds, FIFO join |
+| `PINCTRL` | `IN_BASE`, `OUT_BASE`, `OUT_COUNT`, `SET_BASE`, `SET_COUNT`, `SIDE_BASE` |
+| `CODEC` | NRZI enable and convention, `STUFF_LEN`, stuff mode |
+| `CRC_POLY`, `CRC_CFG` | polynomial, width, reflect, feed source, seed |
+| `TIMEOUT`, `SYNC_LOAD` | wait timeout in ticks; divider phase loaded on `sync` |
+
+Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ mask.
+
+## 5. Verification hooks designed in
+
+- The Python reference model is cycle-accurate at the system-clock level, including the
+  2-cycle synchronizer latency, so RTL and model can be compared every cycle.
+- A debug register exposes each engine's PC, X, Y and flags to the host, so the same
+  differential tests can run on silicon through the SPI link.
+
+## 6. Protocol coverage plan
+
+| Protocol | How | Milestone |
+|---|---|---|
+| UART TX/RX, any baud | firmware; `sync` realigns RX each byte | M4 |
+| SPI modes 0–3, controller and target | firmware with side-set SCK; target uses edge `WAIT` | M4 |
+| I2C 100/400 kHz, controller and target | open-drain pins, pattern `WAIT` for START/STOP, timeout for stretching | M4 |
+| JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
+| USB low speed (1.5 Mbit/s) | NRZI + stuff condition + CRC5/16 + `sync`; external D+/D- PHY on a Pmod | M5 stretch |
+| CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |
+| 10BASE-T | dropped (about 5 instructions per bit at 50 MHz is out of reach) | — |
+
+## 7. Area budget (estimates, updated after each synthesis)
+
+Budget: 32 tiles ≈ 32K cells; target at most about 70 % (≈ 22K) to leave room for routing,
+clock-tree buffers and timing repair.
+
+| Block | Estimate (cells) | Actual |
+|---|---|---|
+| Instruction memory, 32 × 24 flops, 4 read ports | ~3 800 | 3 825 (Yosys generic) |
+| Engine core × 4 (decode, X/Y, ISR/OSR, divider, delay) | ~2 000 each → 8 000 | — |
+| FIFOs × 4 (2 × 4 × 32 each) | ~700 each → 2 800 | — |
+| CRC + NRZI + stuff × 4 | ~300 each → 1 200 | — |
+| Pin crossbar + syncs | ~800 | — |
+| Host SPI + register file | ~1 200 | — |
+| **Total** | **~17 800** | — |
+| M1 fixed UART (current tape-out placeholder) | | 154 |
+
+Headroom left (~4K cells against the 70 % target) goes first to deeper FIFOs or 64-word
+instruction memory if place and route allows. **Fallbacks if it doesn't fit:** 3 engines, or
+shallower FIFOs.
