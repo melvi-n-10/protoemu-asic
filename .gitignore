@@ -35,3 +35,11 @@ formal/*/
 test/engine/sim_build/
 test/engine/*.result.xml
 .pytest_cache/
+
+# local hardening
+tt
+harden.log
+harden_summary.txt
+gds_log*.txt
+harden_partial.log
+sta_postpnr/

@@ -20,9 +20,9 @@ Full documentation: `docs/isa.md`, `docs/host_interface.md`, `docs/architecture.
 
 ## How to test
 
-Clock at 50 MHz. From the RP2350, use `sw/pe_host.py` over SPI: read the ID register
+Clock at 40 MHz. From the RP2350, use `sw/pe_host.py` over SPI: read the ID register
 (`0x50454D32`), load `sw/examples/uart_tx.pe`, configure engine 0 with
-`clkdiv = 50e6 / (8 * 115200)`, `out_base = set_base = 8`, start it and push bytes. They
+`clkdiv = 40e6 / (8 * 115200)`, `out_base = set_base = 8`, start it and push bytes. They
 appear on `uo[0]` at 115200 baud.
 
 ## External hardware

@@ -4,7 +4,7 @@
  *
  * Host interface: SPI target, mode 0 (CPOL=0, CPHA=0), MSB first.
  * SCK, MOSI and CS_N arrive through 2-flop synchronizers and are oversampled
- * in the system clock domain: SCK must be <= clk/10 (5 MHz at 50 MHz).
+ * in the system clock domain: SCK must be <= clk/10 (4 MHz at 40 MHz).
  *
  * One transaction per CS_N low period. First byte = command {op[7:4], eng[3:0]}
  * (eng 0..3 = engine, 15 = global registers). See docs/host_interface.md.

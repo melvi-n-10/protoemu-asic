@@ -10,7 +10,7 @@ then checked against the model.
   its own program from a shared **32-word instruction memory**.
 - Each engine has a **fractional clock divider** (16.8 format). An engine executes at
   most one instruction per divider *tick*. Divider = 1.0 means one instruction per
-  system clock (50 MHz → 20 ns resolution).
+  system clock (40 MHz → 25 ns resolution).
 - Every instruction takes **1 tick**, plus an optional **delay** of 0 to 63 extra ticks
   encoded in the instruction. `WAIT`, blocking `PUSH`/`PULL` and stalled `OUT`/`IN`
   (autopush/autopull) hold the engine until their condition is met, then the delay runs.

@@ -31,7 +31,7 @@ protocols. Inspiration: RP2040 PIO and TI PRU — we must do something meaningfu
 - Pins: 8 inputs (`ui_in`), 8 outputs (`uo_out`), 8 bidirectional (`uio_in/uio_out/uio_oe`), plus
   `clk`, `rst_n`, `ena`. Top module name must start with `tt_um_`.
 - I/O: ~10 ns pad round trip, max output ~66 MHz. Clock: no fixed target; 60 MHz confirmed OK from the
-  RP2350 on the demo board. Start by targeting 50 MHz and tighten only if timing closes comfortably.
+  RP2350 on the demo board. Target is 40 MHz (decided after the first full layout: 50 MHz missed the slow corner).
 - ASIC flops do not power up to 0: **every** state element resets from `rst_n`. No `initial` blocks in RTL.
 - Design is powered down when deselected → program must be reloadable by the host (RP2350) after select.
 - Submission: public repo with RTL, tests, passing GDS + precheck from the Tiny Tapeout GitHub flow,

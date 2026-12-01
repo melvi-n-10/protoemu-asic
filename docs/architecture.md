@@ -29,7 +29,7 @@
 
 ## 2. Clocking and reset
 
-- One clock domain: `clk` from the RP2350, 50 MHz target, raised to 60 MHz only if timing
+- One clock domain: `clk` from the RP2350, **40 MHz** (see §8; 50 MHz missed the slow corner), raised only if timing
   closes with margin.
 - The host SPI (SCK up to about clk/4) is oversampled in the `clk` domain through
   synchronizers. There is no second clock domain.
@@ -71,13 +71,13 @@ Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ ma
 
 | Protocol | How | Milestone |
 |---|---|---|
-| UART TX/RX, any baud | **done** (TX + RX on two engines at once, 115200 from 50 MHz) | M4 |
+| UART TX/RX, any baud | **done** (TX + RX on two engines at once, 115200 from 40 MHz) | M4 |
 | SPI modes 0–3, controller and target | mode 0 controller **done**; other modes and target pending | M4 |
 | I2C 100/400 kHz, controller and target | **controller done** (`i2c_controller.pe`: repeated START, NACK, clock stretching, tested against a target model); bus monitor done; target role pending | M4 |
 | JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
 | USB low speed (1.5 Mbit/s) | NRZI + stuff condition + CRC5/16 + `sync`; external D+/D- PHY on a Pmod | M5 stretch |
 | CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |
-| 10BASE-T | dropped (about 5 instructions per bit at 50 MHz is out of reach) | — |
+| 10BASE-T | dropped (about 4 instructions per bit at 40 MHz is out of reach) | — |
 
 ## 7. Area budget (estimates, updated after each synthesis)
 
@@ -129,3 +129,32 @@ decision was revisited: **2 engines** (decision 4 in `isa.md` §10).
 
 M6 area pass candidates: share one CRC engine between engines, narrow the divider to 12.8,
 simplify next-state muxing for ISR/OSR/X/Y, drop rarely useful `MOV` paths.
+
+## 8. Physical design results (first full layout, 2026-12-01)
+
+The first GitHub chip build of the 2-engine design hit GitHub's 6-hour job limit in detailed
+routing. The layout was then built locally (`scripts/harden_local.sh`, LibreLane 3.1.0.dev4,
+12 threads).
+
+| | GitHub run (density 60 %) | Local run (density 45 %) |
+|---|---|---|
+| Utilization after floorplan | 39.2 % | 38.7 % |
+| Global routing overflow (Metal3 hotspots) | 10 676 | **1 149** |
+| Detailed routing | 41 145 → ~19 000 violations after 3 rounds, killed at 6 h | **converged, routing DRC clear** (6 h 23 min) |
+| Antenna violations | — | 78 → 0 after diode insertion |
+| Cells after optimization | 37 227 (13 000 buffers) | similar |
+
+Static timing at 20 ns (50 MHz):
+
+| Corner | Setup worst slack | Hold worst slack |
+|---|---|---|
+| typical 1.20 V 25 °C | +6.26 ns | +0.31 ns |
+| fast 1.32 V −40 °C | +9.61 ns | +0.12 ns |
+| slow 1.08 V 125 °C | **−1.84 ns** (206 paths) | +0.62 ns |
+
+All 206 failing paths start at one engine's `r_exec_valid`, which selects between the
+fetched instruction and an EXEC-injected one: its fanout tree of weak buffers alone takes
+~8.5 ns before decode starts. **Decision: run at 40 MHz (25 ns)**, about +3 ns of slow-corner
+margin on the same netlist, and fewer timing-repair buffers (less routing). Candidates if
+more speed or shorter routing time is wanted: register the EXEC select (or drop EXEC),
+pipeline instruction fetch, and the M6 area items above.

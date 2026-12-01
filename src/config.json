@@ -13,11 +13,16 @@
 
   "//": "PL_TARGET_DENSITY_PCT - You can increase this if Global Placement fails with error GPL-0302.",
   "//": "Users have reported that values up to 80 worked well for them.",
-  "PL_TARGET_DENSITY_PCT": 60,
+  "//": "ProtoEmu: lowered from 60 to 45. The design fills ~39% of 8x4, and at 60% target density",
+  "//": "global placement packed it into ~2/3 of the die; detailed routing then overflowed Metal3",
+  "//": "(41k DRC violations, 6 h GitHub timeout). 45% spreads cells over the whole die.",
+  "PL_TARGET_DENSITY_PCT": 45,
 
   "//": "CLOCK_PERIOD - Increase this in case you are getting setup time violations.",
   "//": "The value is in nanoseconds, so 20ns == 50MHz.",
-  "CLOCK_PERIOD": 20,
+  "//": "ProtoEmu: 25 ns (40 MHz). At 20 ns the slow corner (1.08 V, 125 C) missed setup by 1.84 ns",
+  "//": "(typical corner had +6.3 ns): the EXEC-select fanout tree alone cost ~8.5 ns.",
+  "CLOCK_PERIOD": 25,
 
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,

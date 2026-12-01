@@ -3,7 +3,7 @@
 ; Pins: P0 = SDA, P1 = SCL, both open-drain (global OPEN_DRAIN = 0b11), pull-ups on the board.
 ; Config: out_base = 0, out_count = 1 (SDA), set_base = 1, set_count = 1 (SCL),
 ;         in_base = 0 (bit 0 = SDA, bit 1 = SCL), OSR and ISR shift LEFT (MSB first),
-;         clkdiv = clk / (16 * f_scl)  (31.25 for 100 kHz, 7.8125 for 400 kHz at 50 MHz).
+;         clkdiv = clk / (16 * f_scl)  (25 for 100 kHz, 6.25 for 400 kHz at 40 MHz).
 ;
 ; Host command words (TX FIFO), see i2c_* helpers in sw/pe_host.py:
 ;   [31:30] = 1 START, 2 STOP, 3 repeated START

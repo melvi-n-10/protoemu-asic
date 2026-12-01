@@ -25,8 +25,9 @@ from pe_host import GLOBAL, G_CFG, G_EVENTS, G_IRQ, G_IRQ_MASK, R_CLKDIV, R_PINS
 from pe_host import AsyncProtoEmuHost, ProtoEmuHost, fixed_16_8  # noqa: E402
 from pe_host import I2C_RSTART, I2C_START, I2C_STOP, i2c_read_byte, i2c_result, i2c_write_byte  # noqa: E402,E501
 
-CLK_NS = 20          # 50 MHz
-SPI_HALF = 6         # host SCK half period in clocks (SCK = clk/12)
+CLK_HZ = 40e6        # chip clock (info.yaml clock_hz, config.json CLOCK_PERIOD = 25 ns)
+CLK_NS = int(1e9 / CLK_HZ)
+SPI_HALF = 6         # host SCK half period in clocks (SCK = clk/12, limit is clk/10)
 EX = os.path.join(HERE, "..", "sw", "examples")
 
 
@@ -182,7 +183,8 @@ async def test_uart_tx_and_rx_on_two_engines_at_once(dut):
     tx, rx = example("uart_tx.pe"), example("uart_rx.pe", origin=9)
     await h.load(tx.words, 0)
     await h.load(rx.words, rx.origin)
-    div = 50e6 / (8 * 1e6)                     # 8 ticks per bit at 1 Mbaud -> 6.25
+    bit = CLK_HZ / 1e6                         # clocks per bit at 1 Mbaud
+    div = bit / 8                              # 8 ticks per bit
     await h.configure(0, tx, clkdiv=div, out_base=8, set_base=8)
     await h.configure(1, rx, clkdiv=div, in_base=9, jmp_pin=9)
     b.set_in(9, 1)                             # RX line idle
@@ -192,12 +194,12 @@ async def test_uart_tx_and_rx_on_two_engines_at_once(dut):
     rng = random.Random(9)
     tx_data = [0x55, 0x00, 0xFF, 0xA3]
     rx_data = [0x0F, 0xF0] + [rng.randrange(256) for _ in range(2)]
-    cap = cocotb.start_soon(capture(dut, b, 8, 4 * 10 * 50 + 3000))   # TX starts mid-push
-    rx_task = cocotb.start_soon(drive_uart(dut, b, 9, rx_data, 50 * 1.02))  # 2 % slow sender
+    cap = cocotb.start_soon(capture(dut, b, 8, int(4 * 10 * bit) + 3000))   # TX starts mid-push
+    rx_task = cocotb.start_soon(drive_uart(dut, b, 9, rx_data, bit * 1.02))  # 2 % slow sender
     await h.push(0, tx_data)                   # fits the 4-deep TX FIFO
     trace = await cap
     await rx_task
-    assert uart_decode(trace, 50) == tx_data
+    assert uart_decode(trace, bit) == tx_data
     st = await h.status()
     assert st["rx"][1] == len(rx_data), st
     got = [v >> 24 for v in await h.pop(1, len(rx_data))]
@@ -207,17 +209,17 @@ async def test_uart_tx_and_rx_on_two_engines_at_once(dut):
 
 @cocotb.test()
 async def test_uart_tx_115200(dut):
-    """A real baud rate: 115200 from 50 MHz with the fractional divider (54.25 cycles/tick)."""
+    """A real baud rate: 115200 from the 40 MHz clock with the fractional divider (43.4 cycles/tick)."""
     b = await boot(dut)
     h = b.host
     tx = example("uart_tx.pe")
     await h.load(tx.words)
-    await h.configure(0, tx, clkdiv=50e6 / (8 * 115200), out_base=8, set_base=8)
+    await h.configure(0, tx, clkdiv=CLK_HZ / (8 * 115200), out_base=8, set_base=8)
     await h.start(0)
-    cap = cocotb.start_soon(capture(dut, b, 8, 2 * 10 * 434 + 2500))
+    cap = cocotb.start_soon(capture(dut, b, 8, int(2 * 10 * CLK_HZ / 115200) + 2500))
     await h.push(0, [0x4A, 0x53])              # "JS"
     trace = await cap
-    assert uart_decode(trace, 50e6 / 115200) == [0x4A, 0x53]
+    assert uart_decode(trace, CLK_HZ / 115200) == [0x4A, 0x53]
 
 
 @cocotb.test()
@@ -424,7 +426,7 @@ async def i2c_setup(dut, f_scl, stretch=0):
     h = b.host
     p = example("i2c_controller.pe")
     await h.load(p.words)
-    await h.configure(0, p, clkdiv=50e6 / (16 * f_scl), out_base=0, out_count=1,
+    await h.configure(0, p, clkdiv=CLK_HZ / (16 * f_scl), out_base=0, out_count=1,
                       set_base=1, set_count=1, in_base=0,
                       out_shift_right=False, in_shift_right=False)
     await h.set_pins(owner_e1=0, open_drain=0b11)
@@ -482,7 +484,7 @@ async def test_i2c_controller_wrong_address_is_nacked(dut):
 
 @cocotb.test()
 async def test_i2c_controller_100khz_timing(dut):
-    """At 100 kHz the SCL period is 500 clocks (10 us) with no stretching."""
+    """At 100 kHz the SCL period is 10 us (400 clocks at 40 MHz) with no stretching."""
     b, h, t = await i2c_setup(dut, 100e3)
     rises = []
 
@@ -500,5 +502,6 @@ async def test_i2c_controller_100khz_timing(dut):
                                     i2c_write_byte(0x5A), I2C_STOP])
     w.cancel()
     assert all(ack for _, ack in r) and t.mem[0] == 0x5A
-    periods = [b2 - a for a, b2 in zip(rises, rises[1:]) if b2 - a < 600]   # within a byte
-    assert periods and all(abs(p - 500) <= 2 for p in periods), periods[:12]
+    periods = [b2 - a for a, b2 in zip(rises, rises[1:]) if b2 - a < 1.2 * CLK_HZ / 100e3]  # within a byte
+    want = CLK_HZ / 100e3
+    assert periods and all(abs(p - want) <= 2 for p in periods), periods[:12]

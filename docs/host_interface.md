@@ -9,7 +9,7 @@ everything on this page for Python and MicroPython.
 | Signal | Pin | Notes |
 |---|---|---|
 | CS_N | `ui[7]` | active low; one transaction per low period |
-| SCK | `ui[6]` | mode 0 (idle low, sample on rising edge), **≤ clk/10** (5 MHz at 50 MHz) |
+| SCK | `ui[6]` | mode 0 (idle low, sample on rising edge), **≤ clk/10** (4 MHz at 40 MHz) |
 | MOSI | `ui[5]` | MSB first |
 | MISO | `uo[7]` | changes about 3–4 clocks after SCK falls |
 | IRQ (optional) | `uo[6]` | `|(IRQ & IRQ_MASK)` when global `CFG` bit 0 is set (replaces P14) |
@@ -79,7 +79,7 @@ host = ProtoEmuHost(xfer)                      # xfer = one CS-low SPI transacti
 assert host.read_id() == ProtoEmuHost.ID
 tx = assemble(open("sw/examples/uart_tx.pe").read())
 host.load(tx.words, tx.origin)
-host.configure(0, tx, clkdiv=50e6 / (8 * 115200), out_base=8, set_base=8)
+host.configure(0, tx, clkdiv=40e6 / (8 * 115200), out_base=8, set_base=8)
 host.start(0, tx.origin)
 host.push(0, list(b"Hi!"))                     # appears on uo[0] at 115200 baud
 # TX FIFO holds 4 words: check host.status()["tx"][0] before pushing more
