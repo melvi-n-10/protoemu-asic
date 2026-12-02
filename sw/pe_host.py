@@ -262,3 +262,41 @@ def usb_rx_bytes(words):
     tail = partial >> (32 - nbits) if nbits else 0
     out += [(tail >> (8 * k)) & 255 for k in range(nbits // 8)]
     return out
+
+
+# ---- WS2812, JTAG, PS/2 helpers ------------------------------------------------
+def ws2812_words(colors):
+    """(r, g, b) tuples -> TX words for ws2812.pe (GRB order, MSB first, in [31:8])."""
+    return [((g & 255) << 24) | ((r & 255) << 16) | ((b & 255) << 8) for r, g, b in colors]
+
+
+def jtag_words(tms, tdi):
+    """Bit lists (one entry per TCK) -> TX words for jtag.pe, 16 TCK cycles per word.
+    Pads with TMS = previous value and TDI = 0 to a multiple of 16."""
+    n = len(tms)
+    pad = (-n) % 16
+    tms = list(tms) + [tms[-1] if tms else 0] * pad
+    tdi = list(tdi) + [0] * pad
+    words = []
+    for i in range(0, len(tms), 16):
+        w = 0
+        for k in range(16):
+            w |= (tdi[i + k] & 1) << (2 * k) | (tms[i + k] & 1) << (2 * k + 1)
+        words.append(w)
+    return words
+
+
+def jtag_tdo(words, n):
+    """RX words from jtag.pe (autopush 16, shift right) -> first n TDO bits."""
+    bits = []
+    for w in words:
+        bits += [(w >> (16 + k)) & 1 for k in range(16)]
+    return bits[:n]
+
+
+def ps2_decode(word):
+    """RX word from ps2_host_rx.pe -> (byte, ok): checks start = 0, odd parity, stop = 1."""
+    bits = [(word >> (21 + k)) & 1 for k in range(11)]
+    byte = sum(bits[1 + k] << k for k in range(8))
+    ok = bits[0] == 0 and bits[10] == 1 and (sum(bits[1:10]) % 2 == 1)
+    return byte, ok

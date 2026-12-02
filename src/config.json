@@ -24,6 +24,11 @@
   "//": "(typical corner had +6.3 ns): the EXEC-select fanout tree alone cost ~8.5 ns.",
   "CLOCK_PERIOD": 25,
 
+  "//": "ProtoEmu: LibreLane 3.1 passes the IHP pad library to synthesis, and Yosys used",
+  "//": "sg13cmos5l_IOPadOut4mA as an output buffer (~24 pad cells in the netlist). Pads can't",
+  "//": "live inside a tile: global placement failed with GRT-0010. Ban them from synthesis/PnR.",
+  "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"],
+
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,

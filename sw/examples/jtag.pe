@@ -1,0 +1,11 @@
+; JTAG controller. Each TCK cycle shifts one (TDI, TMS) pair out and samples TDO.
+; Pins: OUT_BASE = TDI, OUT_BASE+1 = TMS (OUT_COUNT = 2), side-set = TCK, IN_BASE = TDO.
+; Config: OSR and ISR shift right, autopull 32 (16 TCK cycles per word), autopush 16
+; (16 TDO bits per word). Host: jtag_words() / jtag_tdo() in sw/pe_host.py.
+; TCK = clk / (4 * clkdiv).
+.program jtag
+.side_set 1
+.wrap_target
+    out pins, 2     side 0 [1]  ; TDI/TMS change while TCK is low (stall here: TCK idles low)
+    in pins, 1      side 1 [1]  ; rising edge: target samples TDI/TMS, we sample TDO
+.wrap

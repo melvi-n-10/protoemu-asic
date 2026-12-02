@@ -899,3 +899,163 @@ async def test_usb_ls_loopback_two_engines(dut):
         await h.write_reg(GLOBAL, G_EVENTS, 1 << 8)
         assert got == pkt[1:], f"{[hex(v) for v in got]} != {[hex(v) for v in pkt[1:]]}"
     w.cancel()
+
+
+# ----------------------------------------------------------------------------
+# Software-only protocols (no hardware support needed): WS2812, JTAG, PS/2
+# ----------------------------------------------------------------------------
+from pe_host import jtag_tdo, jtag_words, ps2_decode, ws2812_words  # noqa: E402
+
+
+@cocotb.test()
+async def test_ws2812_led_timing(dut):
+    """3 LEDs: every high pulse is within the WS2812B datasheet windows (T0H 0.25-0.55 us,
+    T1H 0.65-0.95 us, bit period 1.25 us +-0.15) and the decoded GRB bits are the colours."""
+    b = await boot(dut)
+    h = b.host
+    p = example("ws2812.pe")
+    await h.load(p.words)
+    await h.configure(0, p, clkdiv=CLK_HZ / 8e6, side_base=8, out_shift_right=False,
+                      autopull=True, pull_thresh=24)
+    colors = [(255, 0, 0), (0, 128, 255), (0x5A, 0xA5, 0x0F)]
+    cap = cocotb.start_soon(capture(dut, b, 8, int(3 * 24 * 1.25e-6 * CLK_HZ) + 3000))
+    await h.start(0)
+    await h.push(0, ws2812_words(colors))
+    trace = await cap
+    ns = 1e9 / CLK_HZ
+    rises = [i for i in range(1, len(trace)) if trace[i] and not trace[i - 1]]
+    bits = []
+    for k, r in enumerate(rises):
+        width = next(j for j in range(r, len(trace)) if not trace[j]) - r
+        hi_ns = width * ns
+        if k + 1 < len(rises):
+            assert abs((rises[k + 1] - r) * ns - 1250) <= 150, f"bit {k} period"
+        if 250 <= hi_ns <= 550:
+            bits.append(0)
+        elif 650 <= hi_ns <= 950:
+            bits.append(1)
+        else:
+            raise AssertionError(f"bit {k}: high for {hi_ns:.0f} ns")
+    assert len(bits) == 72 and trace[-1] == 0
+    grb = [sum(bits[24 * i + j] << (23 - j) for j in range(24)) for i in range(3)]
+    assert grb == [(g << 16) | (r << 8) | bl for r, g, bl in colors]
+
+
+class JtagTap:
+    """IEEE 1149.1 TAP model: 16-state controller, 4-bit IR (IDCODE = 0b1110 selected
+    after reset, BYPASS = 0b1111), 32-bit IDCODE. Samples TMS/TDI on TCK rise, drives
+    TDO on TCK fall. TCK = P10 (uo[2]), TDI = P8, TMS = P9, TDO = P12 (ui[4])."""
+    NEXT = {"TLR": ("RTI", "TLR"), "RTI": ("RTI", "SelDR"), "SelDR": ("CapDR", "SelIR"),
+            "CapDR": ("ShDR", "Ex1DR"), "ShDR": ("ShDR", "Ex1DR"), "Ex1DR": ("PauDR", "UpdDR"),
+            "PauDR": ("PauDR", "Ex2DR"), "Ex2DR": ("ShDR", "UpdDR"), "UpdDR": ("RTI", "SelDR"),
+            "SelIR": ("CapIR", "TLR"), "CapIR": ("ShIR", "Ex1IR"), "ShIR": ("ShIR", "Ex1IR"),
+            "Ex1IR": ("PauIR", "UpdIR"), "PauIR": ("PauIR", "Ex2IR"), "Ex2IR": ("ShIR", "UpdIR"),
+            "UpdIR": ("RTI", "SelDR")}
+    IDCODE = 0x4BA00477
+
+    def __init__(self, board):
+        self.b, self.state, self.ir, self.irs, self.drs, self.drlen = board, "TLR", 0b1110, 0, 0, 1
+
+    async def run(self, dut):
+        prev = 0
+        while True:
+            await FallingEdge(dut.clk)
+            tck = self.b.out(10)
+            if tck and not prev:                           # rising: act, then move
+                tms, tdi = self.b.out(9), self.b.out(8)
+                s = self.state
+                if s == "CapDR":
+                    self.drs, self.drlen = (self.IDCODE, 32) if self.ir == 0b1110 else (0, 1)
+                elif s == "ShDR":
+                    self.drs = (self.drs >> 1) | (tdi << (self.drlen - 1))
+                elif s == "CapIR":
+                    self.irs = 0b0001
+                elif s == "ShIR":
+                    self.irs = (self.irs >> 1) | (tdi << 3)
+                elif s == "UpdIR":
+                    self.ir = self.irs
+                self.state = self.NEXT[s][tms]
+                if self.state == "TLR":
+                    self.ir = 0b1110
+            elif prev and not tck:                         # falling: drive TDO
+                if self.state == "ShDR":
+                    self.b.set_in(12, self.drs & 1)
+                elif self.state == "ShIR":
+                    self.b.set_in(12, self.irs & 1)
+            prev = tck
+
+
+async def jtag_run(dut, h, tms, tdi):
+    n = len(tms)
+    await h.push(0, jtag_words(tms, tdi)[:4])
+    words = jtag_words(tms, tdi)
+    sent, got = 4, []
+    while len(got) < len(words):
+        await ClockCycles(dut.clk, 200)
+        st = await h.status()
+        if st["rx"][0]:
+            got += await h.pop(0, st["rx"][0])
+        if sent < len(words) and st["tx"][0] < 4:
+            k = min(4 - st["tx"][0], len(words) - sent)
+            await h.push(0, words[sent:sent + k])
+            sent += k
+    return jtag_tdo(got, n)
+
+
+@cocotb.test()
+async def test_jtag_idcode_and_bypass(dut):
+    """Read the IDCODE of a JTAG TAP model after reset, then load BYPASS into the IR and
+    check the IR capture pattern and the 1-bit bypass delay."""
+    b = await boot(dut)
+    h = b.host
+    p = example("jtag.pe")
+    await h.load(p.words)
+    await h.configure(0, p, clkdiv=4, out_base=8, out_count=2, side_base=10, in_base=12,
+                      autopull=True, pull_thresh=32, autopush=True, push_thresh=16)
+    tap = JtagTap(b)
+    cocotb.start_soon(tap.run(dut))
+    await h.start(0)
+    # reset, RTI, Select-DR, Capture-DR, Shift-DR x32 (last with TMS=1), Update-DR, RTI
+    tms = [1] * 5 + [0, 1, 0, 0] + [0] * 31 + [1] + [1, 0]
+    tdo = await jtag_run(dut, h, tms, [0] * len(tms))
+    idcode = sum(bit << i for i, bit in enumerate(tdo[9:41]))
+    assert idcode == JtagTap.IDCODE, hex(idcode)
+    # Select-DR, Select-IR, Capture-IR, Shift-IR x4 (BYPASS = 1111), Update-IR, RTI,
+    # then Shift-DR 8 bits through bypass
+    tms2 = [1, 1, 0, 0] + [0, 0, 0, 1] + [1, 0] + [1, 0, 0] + [0] * 7 + [1] + [1, 0]
+    tdi2 = [0] * 4 + [1, 1, 1, 1] + [0, 0] + [0, 0, 0] + [1, 0, 1, 1, 0, 0, 1, 1] + [0, 0]
+    tdo2 = await jtag_run(dut, h, tms2, tdi2)
+    assert tdo2[4:8] == [1, 0, 0, 0], tdo2[4:8]               # IR capture pattern ...01
+    assert tap.ir == 0b1111
+    assert tdo2[13:21] == [0] + tdi2[13:20], (tdo2[13:21], tdi2[13:21])  # 1-bit delay
+
+
+@cocotb.test()
+async def test_ps2_keyboard_receive(dut):
+    """A PS/2 keyboard model (12.5 kHz clock it drives itself) sends make/break codes; the
+    host decodes them and catches a frame with a bad parity bit."""
+    b = await boot(dut)
+    h = b.host
+    p = example("ps2_host_rx.pe")
+    await h.load(p.words)
+    await h.configure(0, p, in_base=0)
+    await h.start(0)
+    quarter = int(CLK_HZ / 12.5e3 / 4)
+
+    async def send(byte, bad_parity=False):
+        par = 1 ^ (bin(byte).count("1") & 1) ^ int(bad_parity)
+        for v in [0] + [(byte >> i) & 1 for i in range(8)] + [par, 1]:
+            b.set_in(0, v)                     # DATA changes while CLK is high
+            await ClockCycles(dut.clk, quarter)
+            b.set_in(1, 0)                     # host samples on this falling edge
+            await ClockCycles(dut.clk, 2 * quarter)
+            b.set_in(1, 1)
+            await ClockCycles(dut.clk, quarter)
+        await ClockCycles(dut.clk, 4 * quarter)
+
+    for byte in (0x1C, 0xF0, 0x1C):            # 'A' pressed, then released
+        await send(byte)
+    await send(0x5A, bad_parity=True)
+    st = await h.status()
+    frames = [ps2_decode(w) for w in await h.pop(0, st["rx"][0])]
+    assert frames == [(0x1C, True), (0xF0, True), (0x1C, True), (0x5A, False)], frames

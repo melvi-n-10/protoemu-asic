@@ -74,7 +74,7 @@ Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ ma
 | UART TX/RX, any baud | **done** (TX + RX on two engines at once, 115200 from 40 MHz) | M4 |
 | SPI modes 0–3, controller and target | **done**: modes 0–3 controller (`spi_mode0..3.pe`, 2–3 words) tested against a mode-aware device model; mode 0 **target** (`spi_target_mode0.pe`, 9 words) tested against a controller model | M4 |
 | I2C 100/400 kHz, controller and target | **done**: controller (`i2c_controller.pe`, 29 words: repeated START, NACK, clock stretching); **target** (`i2c_target.pe`, 32 words: own address only, writes to RX FIFO, reads from TX FIFO, STOP by timeout; no repeated START); bus monitor (`i2c_monitor.pe`); each tested against an independent model of the other side | M4 |
-| JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
+| JTAG, PS/2, WS2812 (firmware only, no protocol hardware) | **done**: `jtag.pe` (2 words, generic TMS/TDI shifter) reads IDCODE and drives BYPASS on an IEEE 1149.1 TAP model; `ps2_host_rx.pe` (5 words, edge WAITs on the device's clock) decodes a keyboard model incl. parity errors; `ws2812.pe` (4 words) meets the WS2812B datasheet timing windows. SWD, 1-Wire: not yet | M5 |
 | USB low speed (1.5 Mbit/s) | **done (packet level)**: `usb_ls_tx.pe` (15 words: NRZI + bit stuffing + D+/D− pair via `out_diff` + SE0/J EOP) and `usb_ls_rx.pe` (13 words: SYNC clock recovery, NRZI decode, hardware destuffing, SE0 detection, length via STATUS); both run at once on the two engines; tested against an independent USB line encoder/decoder, ±0.5 % sender clock tolerance measured. Host-side CRC5/CRC16 helpers; no enumeration stack | M5 |
 | CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |
 | 10BASE-T | dropped (about 4 instructions per bit at 40 MHz is out of reach) | — |
@@ -189,3 +189,14 @@ the IHP SG13CMOS5L cell models. This requires **Icarus Verilog 13**, as Tiny Tap
 `gl_test` CI job uses: under Icarus 12 the IHP flip-flop models (which use `$setuphold`/
 `$recrem` delayed signals) output X forever, so every test fails at the first read. Isolated
 to a one-flip-flop testbench before switching versions. `scripts/gl_test_local.sh` repeats the run.
+
+### Rebuild after EXEC removal (2026-12-02): pad cells in synthesis
+
+The first rebuild with the EXEC-free RTL stopped in global placement after 3 minutes with
+`[GRT-0010] Instance _32314_ is not placed`. The instance was `sg13cmos5l_IOPadOut4mA`, an
+I/O pad driver: LibreLane 3.1.0.dev4 hands the IHP pad library (`PAD_LIBS`) to Yosys along with
+the standard cells, and synthesis used pad cells as output buffers (the synthesized area rose
+from 132k to 475k µm², about 24 pads, one per output pin). Global placement ignores pad-class
+cells, so the router found them unplaced. The earlier signed-off netlist contains none.
+Fix: `"EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"]` in `src/config.json`, which LibreLane turns
+into Yosys `-dont_use` patterns. Check after synthesis: `grep -c IOPad` on the netlist must be 0.

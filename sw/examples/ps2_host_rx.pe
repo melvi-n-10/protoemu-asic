@@ -1,0 +1,14 @@
+; PS/2 host, receiving from a keyboard/mouse. The device drives the clock (10-16.7 kHz);
+; data is valid on each falling clock edge. Frame: start 0, 8 data bits LSB first, odd
+; parity, stop 1. Pins: IN_BASE+0 = DATA, IN_BASE+1 = CLK (open-drain lines, pulled up).
+; Config: ISR shift right, no autopush; each frame is pushed with its 11 bits in [31:21].
+; Host: ps2_decode() in sw/pe_host.py checks start, parity and stop bits.
+.program ps2_host_rx
+.wrap_target
+    set x, 10                   ; 11 bits
+bit:
+    wait 0 edge 1               ; CLK falling edge (edge WAIT: one instruction)
+    in pins, 1                  ; DATA
+    jmp x--, bit
+    push
+.wrap

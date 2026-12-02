@@ -9,6 +9,10 @@ iverilog -V 2>/dev/null | grep -q "version 13" || { echo "need Icarus Verilog 13
 source "$HOME/venvs/tt/bin/activate"
 export PDK=ihp-sg13cmos5l
 export PDK_ROOT="$(ls -d "$HOME"/ttsetup/pdk/ciel/ihp-sg13/versions/* | head -1)"
+# use the latest tests and software from the project folder (the hardened netlist is fixed)
+rsync -a --exclude sim_build --exclude results.xml --exclude gate_level_netlist.v \
+      --exclude '__pycache__' "$SRC/test/" "$WORK/test/"
+rsync -a --exclude '__pycache__' "$SRC/sw/" "$WORK/sw/"
 cd "$WORK/test"
 cp "$WORK/runs/wokwi/final/nl/tt_um_melvi_n_10_protoemu.nl.v" gate_level_netlist.v
 rm -rf sim_build results.xml

@@ -1,0 +1,14 @@
+; WS2812 / NeoPixel LED driver (800 kHz). 10 ticks of 125 ns per bit: clkdiv = clk / 8 MHz
+; (5 at 40 MHz). A 1 is 875 ns high + 375 ns low, a 0 is 375 ns high + 875 ns low.
+; Side-set = DIN pin. OSR shift LEFT, autopull 24: push one 0xGGRRBB00 word per LED.
+; With the FIFO empty the line stays low, which is the >50 us latch/reset.
+.program ws2812
+.side_set 1
+.wrap_target
+bit:
+    out x, 1        side 0 [2]  ; 3 ticks low (end of previous bit); stall here when idle
+    jmp !x, zero    side 1 [2]  ; 3 ticks high (every bit)
+    jmp bit         side 1 [3]  ; a 1: 4 more ticks high
+zero:
+    nop             side 0 [3]  ; a 0: 4 ticks low
+.wrap
