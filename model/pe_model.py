@@ -63,6 +63,7 @@ class EngineConfig:
     nrzi_tx: bool = False
     nrzi_rx: bool = False
     nrzi_toggle_on_one: bool = False   # False: USB convention (0 toggles)
+    out_diff: bool = False             # OUT/MOV PINS drive OUT_BASE+1 = ~(coded bit 0)
     stuff_len: int = 0                 # 0 = off
     stuff_same: bool = False           # False: count ones, True: count identical bits
     stuff_path_rx: bool = False
@@ -208,11 +209,13 @@ class Engine:
             toggle = b0 if c.nrzi_toggle_on_one else (b0 ^ 1)
             self.nrzi_tx_level ^= toggle
             value = (value & ~1) | self.nrzi_tx_level
+        if c.out_diff:                     # differential pair (USB D+/D-)
+            value = (value & ~2) | ((value & 1) ^ 1) << 1
         self._write_pins(c.out_base, c.out_count, value)
 
     def _status(self):
         return (self.ev.flags | (len(self.tx_fifo) << 8) | (len(self.rx_fifo) << 12)
-                | (self.z << 16) | (self.to << 17))
+                | (self.z << 16) | (self.to << 17) | (self.isr_count << 18))
 
     def _jmp_cond(self, cond, arg, pins):
         c = self.cfg

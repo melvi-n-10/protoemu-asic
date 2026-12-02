@@ -192,6 +192,7 @@ module pe_core (
           .cfg_set_base(pinctrl[19:16]), .cfg_set_count(pinctrl[23:20]),
           .cfg_side_base(pinctrl[27:24]),
           .cfg_nrzi_tx(codec[0]), .cfg_nrzi_rx(codec[1]), .cfg_nrzi_toggle_on_one(codec[2]),
+          .cfg_out_diff(codec[3]),
           .cfg_stuff_len(codec[7:4]), .cfg_stuff_same(codec[8]), .cfg_stuff_path_rx(codec[9]),
           .cfg_destuff(codec[10]),
           .cfg_crc_poly(crc_poly), .cfg_crc_width(codec[29:24]), .cfg_crc_reflect(codec[16]),

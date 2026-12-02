@@ -1,0 +1,30 @@
+; USB low-speed receiver (1.5 Mbit/s): clock recovery on SYNC, NRZI decode, bit
+; destuffing, end-of-packet (SE0) detection. 4 ticks per bit: clkdiv = clk / 6 MHz.
+; Pins: IN_BASE+0 = D+, IN_BASE+1 = D-.
+; Config: nrzi_rx, stuff_len = 6, stuff_path_rx, destuff, ISR shift right (LSB first),
+;         autopush 32 (four received bytes per word, first byte in [7:0]).
+; Per packet the RX FIFO gets: full words, the partial last word, then the STATUS word
+; whose [23:18] says how many bits the partial word holds; event 0 (+IRQ) marks the end.
+; sw/pe_host.py usb_rx_bytes() turns that back into bytes: PID, data, CRC (SYNC dropped,
+; so a maximum low-speed data packet, 11 bytes, fits the 4-word RX FIFO).
+; SYNC_LOAD = 2 clocks (0x200) centres the samples in each bit. The clock is recovered once
+; per packet, on SYNC: measured tolerance is +-0.5 % sender clock error on an 11-byte packet
+; (+-0.6 % fails). Per-transition re-synchronization would be needed for wider tolerance.
+.program usb_ls_rx
+.wrap_target
+    wait 1 pin 1                ; idle J (D- high)
+    wait 1 pin 0 sync [29]      ; first K of SYNC (D+ rises): realign the divider, then skip
+                                ; 7 bit times so the next tick is ~57 % into SYNC's last bit
+    in pins, 1                  ; SYNC's last bit (K): sets the NRZI reference level ...
+    mov isr, null [2]           ; ... and is dropped; keeps the 4-tick bit spacing
+bit:
+    in pins, 1                  ; one bit: NRZI-decoded, stuff bits dropped in hardware
+    mov x, pins
+    and x, 3                    ; Z = SE0: end of packet
+    jmp !z, bit
+    mov x, status               ; [23:18] = bits in the partial word
+    push
+    mov isr, x
+    push
+    evt set 0 irq               ; tell the host a packet is complete
+.wrap

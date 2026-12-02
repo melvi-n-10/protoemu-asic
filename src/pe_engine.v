@@ -41,6 +41,7 @@ module pe_engine (
     input  wire        cfg_nrzi_tx,
     input  wire        cfg_nrzi_rx,
     input  wire        cfg_nrzi_toggle_on_one,
+    input  wire        cfg_out_diff,        // OUT/MOV PINS: OUT_BASE+1 = ~(coded bit 0)
     input  wire [3:0]  cfg_stuff_len,
     input  wire        cfg_stuff_same,
     input  wire        cfg_stuff_path_rx,
@@ -405,6 +406,7 @@ module pe_engine (
                     n_nrzi_tx_level = r_nrzi_tx_level ^ (cfg_nrzi_toggle_on_one ? b0 : ~b0);
                     data[0]         = n_nrzi_tx_level;
                   end
+                  if (cfg_out_diff) data[1] = ~data[0];
                   n_out_val = wpins(r_out_val, cfg_out_base, cfg_out_count, data);
                 end
                 3'd1: n_x = data;
@@ -447,7 +449,7 @@ module pe_engine (
               4'd0: v = {16'd0, pins_rel};
               4'd1: v = r_x;
               4'd2: v = r_y;
-              4'd4: v = {14'd0, r_to, r_z, rx_level, tx_level, ev_flags};
+              4'd4: v = {8'd0, r_isr_count, r_to, r_z, rx_level, tx_level, ev_flags};
               4'd5: v = r_isr;
               4'd6: v = r_osr;
               4'd7: v = r_crc;
@@ -467,6 +469,7 @@ module pe_engine (
                   n_nrzi_tx_level = r_nrzi_tx_level ^ (cfg_nrzi_toggle_on_one ? b0 : ~b0);
                   v[0]            = n_nrzi_tx_level;
                 end
+                if (cfg_out_diff) v[1] = ~v[0];
                 n_out_val = wpins(r_out_val, cfg_out_base, cfg_out_count, v);
               end
               3'd1: n_x = v;

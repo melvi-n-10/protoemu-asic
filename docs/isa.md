@@ -148,6 +148,9 @@ USB CRC5 and CRC16, Ethernet CRC32, CAN CRC15 and Dallas CRC8 with no extra firm
   (or only 1s, configurable). When it reaches `STUFF_LEN`, `JMP` condition 14 is true. The
   firmware then sends or skips the stuff bit. Doing this in firmware keeps it flexible:
   USB (6 ones), CAN (5 identical bits) and HDLC (5 ones) all use the same hardware.
+- **Differential output** (`CODEC.out_diff`): `OUT PINS` / `MOV PINS` also drive `OUT_BASE+1`
+  with the complement of the coded bit 0, e.g. USB D− = NOT D+ while D+ carries NRZI data.
+  `SET PINS` writes both pins directly (for SE0 and J/K idle states).
 - **Manchester** (10BASE-T, DALI, RC5 IR) is done in firmware with edge `WAIT ... sync`
   for decoding, and side-set for encoding.
 
@@ -227,6 +230,10 @@ frame_err:
    EXEC select was the start of every failing path in the first layout's slow corner. Their
    encodings (`OUT` dst 7, `MOV` dst 4) are reserved: `OUT` dst 7 behaves like `NULL`,
    `MOV` dst 4 does nothing. The assembler rejects `exec`.
+7. **(2026-12-02) USB support additions.** `CODEC.out_diff` (bit 3) drives `OUT_BASE+1` with the
+   complement of the coded bit (USB D−), and STATUS[23:18] reports the ISR bit count so a
+   receiver can hand the host a partial final word. Both are cheap and covered by the engine
+   differential test.
 
 ## 11. Cycle-level semantics (contract between RTL and the Python model)
 
@@ -272,7 +279,8 @@ All times are in system clock cycles. `model/pe_model.py` implements exactly thi
 12. **Run counter.** Mode *ones*: a 1 adds one and a 0 clears it. Mode *same*: a bit equal to the
     previous bit adds one, otherwise the count restarts at 1. It saturates at 15.
 13. **STATUS** (for `MOV x, STATUS`): bits 7:0 event flags, 11:8 TX FIFO level, 15:12 RX FIFO
-    level, 16 `Z`, 17 `TO`. Other bits are 0.
+    level, 16 `Z`, 17 `TO`, 23:18 ISR bit count (0–32; lets a receiver report a partial word).
+    Other bits are 0.
 14. **JMP.** `X--` and `Y--` test before decrementing and always decrement. `JMP evt n` consumes
     the flag when it jumps.
 15. **Reserved destinations.** `OUT` dst 7 shifts OSR like `NULL`; `MOV` dst 4 has no effect

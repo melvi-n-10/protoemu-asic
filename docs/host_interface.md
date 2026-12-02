@@ -46,7 +46,7 @@ transaction can end after any whole word without losing the next one.
 | 2 | `EXECCTRL` | `[4:0]` wrap_bottom, `[12:8]` wrap_top, `[19:16]` jmp_pin, `[21:20]` side_count |
 | 3 | `SHIFTCTRL` | `[0]` in_shift_right, `[1]` out_shift_right, `[2]` autopush, `[3]` autopull, `[13:8]` push_thresh (1–32), `[21:16]` pull_thresh (1–32) |
 | 4 | `PINCTRL` | `[3:0]` in_base, `[7:4]` out_base, `[12:8]` out_count (0–16), `[19:16]` set_base, `[23:20]` set_count (0–8), `[27:24]` side_base |
-| 5 | `CODEC` | `[0]` nrzi_tx, `[1]` nrzi_rx, `[2]` nrzi_toggle_on_one, `[7:4]` stuff_len, `[8]` stuff_same, `[9]` stuff_path_rx, `[10]` destuff, `[16]` crc_reflect, `[17]` crc_feed_out, `[18]` crc_feed_in, `[29:24]` crc_width (1–32) |
+| 5 | `CODEC` | `[0]` nrzi_tx, `[1]` nrzi_rx, `[2]` nrzi_toggle_on_one, `[3]` out_diff, `[7:4]` stuff_len, `[8]` stuff_same, `[9]` stuff_path_rx, `[10]` destuff, `[16]` crc_reflect, `[17]` crc_feed_out, `[18]` crc_feed_in, `[29:24]` crc_width (1–32) |
 | 6 | `CRC_POLY` | polynomial (reflected form when crc_reflect = 1) |
 | 7 | `CRC_SEED` | value loaded by `crc reset` |
 | 8 | `TIMEOUT` | `[15:0]` WAIT timeout in ticks, 0 = never |

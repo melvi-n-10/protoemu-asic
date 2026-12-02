@@ -75,7 +75,7 @@ Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ ma
 | SPI modes 0–3, controller and target | **done**: modes 0–3 controller (`spi_mode0..3.pe`, 2–3 words) tested against a mode-aware device model; mode 0 **target** (`spi_target_mode0.pe`, 9 words) tested against a controller model | M4 |
 | I2C 100/400 kHz, controller and target | **done**: controller (`i2c_controller.pe`, 29 words: repeated START, NACK, clock stretching); **target** (`i2c_target.pe`, 32 words: own address only, writes to RX FIFO, reads from TX FIFO, STOP by timeout; no repeated START); bus monitor (`i2c_monitor.pe`); each tested against an independent model of the other side | M4 |
 | JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
-| USB low speed (1.5 Mbit/s) | NRZI + stuff condition + CRC5/16 + `sync`; external D+/D- PHY on a Pmod | M5 stretch |
+| USB low speed (1.5 Mbit/s) | **done (packet level)**: `usb_ls_tx.pe` (15 words: NRZI + bit stuffing + D+/D− pair via `out_diff` + SE0/J EOP) and `usb_ls_rx.pe` (13 words: SYNC clock recovery, NRZI decode, hardware destuffing, SE0 detection, length via STATUS); both run at once on the two engines; tested against an independent USB line encoder/decoder, ±0.5 % sender clock tolerance measured. Host-side CRC5/CRC16 helpers; no enumeration stack | M5 |
 | CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |
 | 10BASE-T | dropped (about 4 instructions per bit at 40 MHz is out of reach) | — |
 

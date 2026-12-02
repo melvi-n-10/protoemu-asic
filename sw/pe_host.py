@@ -43,7 +43,8 @@ def pack_config(prog=None, **f):
     g = dict(wrap_bottom=0, wrap_top=31, jmp_pin=0, side_count=0, in_shift_right=True,
              out_shift_right=True, autopush=False, push_thresh=32, autopull=False,
              pull_thresh=32, in_base=0, out_base=0, out_count=1, set_base=0, set_count=1,
-             side_base=0, nrzi_tx=False, nrzi_rx=False, nrzi_toggle_on_one=False, stuff_len=0,
+             side_base=0, nrzi_tx=False, nrzi_rx=False, nrzi_toggle_on_one=False, out_diff=False,
+             stuff_len=0,
              stuff_same=False, stuff_path_rx=False, destuff=False, crc_poly=0, crc_width=16,
              crc_reflect=False, crc_seed=0, crc_feed_out=False, crc_feed_in=False, timeout=0,
              sync_load=0, clkdiv=1)
@@ -62,6 +63,7 @@ def pack_config(prog=None, **f):
         R_PINS: g["in_base"] | g["out_base"] << 4 | g["out_count"] << 8 | g["set_base"] << 16
         | g["set_count"] << 20 | g["side_base"] << 24,
         R_CODEC: int(g["nrzi_tx"]) | int(g["nrzi_rx"]) << 1 | int(g["nrzi_toggle_on_one"]) << 2
+        | int(g["out_diff"]) << 3
         | g["stuff_len"] << 4 | int(g["stuff_same"]) << 8 | int(g["stuff_path_rx"]) << 9
         | int(g["destuff"]) << 10 | int(g["crc_reflect"]) << 16 | int(g["crc_feed_out"]) << 17
         | int(g["crc_feed_in"]) << 18 | g["crc_width"] << 24,
@@ -199,3 +201,64 @@ def i2c_target_read_words(data):
 def i2c_target_written(words):
     """RX words -> bytes the controller wrote."""
     return [w & 0xFF for w in words]
+
+
+# ---- USB low-speed helpers (sw/examples/usb_ls_tx.pe, usb_ls_rx.pe) ---------
+USB_SYNC = 0x80
+PID_OUT, PID_IN, PID_SETUP, PID_DATA0, PID_DATA1, PID_ACK, PID_NAK = (
+    0x1, 0x9, 0xD, 0x3, 0xB, 0x2, 0xA)
+
+
+def usb_pid(pid):
+    """PID byte: 4-bit PID and its complement."""
+    return (pid & 15) | ((~pid & 15) << 4)
+
+
+def usb_crc5(value, nbits=11):
+    """USB CRC5 over `nbits` LSB-first bits (token address + endpoint)."""
+    crc = 0x1F
+    for i in range(nbits):
+        b = (value >> i) & 1
+        crc = ((crc >> 1) ^ 0x14) if ((crc ^ b) & 1) else (crc >> 1)
+    return crc ^ 0x1F
+
+
+def usb_crc16(data):
+    """USB CRC16 over bytes, LSB first; append as two bytes, low byte first."""
+    crc = 0xFFFF
+    for byte in data:
+        for i in range(8):
+            b = (byte >> i) & 1
+            crc = ((crc >> 1) ^ 0xA001) if ((crc ^ b) & 1) else (crc >> 1)
+    return crc ^ 0xFFFF
+
+
+def usb_data_packet(pid, payload):
+    crc = usb_crc16(payload)
+    return [USB_SYNC, usb_pid(pid)] + list(payload) + [crc & 255, crc >> 8]
+
+
+def usb_token_packet(pid, addr, endp):
+    v = (addr & 0x7F) | ((endp & 15) << 7)
+    v |= usb_crc5(v) << 11
+    return [USB_SYNC, usb_pid(pid), v & 255, v >> 8]
+
+
+def usb_tx_words(packet):
+    """TX FIFO words for usb_ls_tx.pe: [bits - 1, packet bytes packed little-endian]."""
+    words = [8 * len(packet) - 1]
+    for i in range(0, len(packet), 4):
+        words.append(sum(b << (8 * k) for k, b in enumerate(packet[i:i + 4])))
+    return words
+
+
+def usb_rx_bytes(words):
+    """RX FIFO words of one packet (full words, partial word, STATUS) -> PID, data, CRC."""
+    *data, partial, status = words
+    nbits = (status >> 18) & 63
+    out = []
+    for w in data:
+        out += [(w >> (8 * k)) & 255 for k in range(4)]
+    tail = partial >> (32 - nbits) if nbits else 0
+    out += [(tail >> (8 * k)) & 255 for k in range(nbits // 8)]
+    return out

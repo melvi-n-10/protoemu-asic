@@ -739,3 +739,163 @@ async def test_i2c_target_ignores_other_addresses(dut):
     assert await bus.write(0x3C << 1) and await bus.write(0x42)
     await bus.stop()
     assert i2c_target_written(await h.pop(0, 1)) == [0x42]
+
+
+# ----------------------------------------------------------------------------
+# USB low speed: TX and RX firmware against an independent USB line model
+# ----------------------------------------------------------------------------
+from pe_host import (PID_DATA0, PID_SETUP, usb_crc16, usb_data_packet,  # noqa: E402
+                     usb_rx_bytes, usb_token_packet, usb_tx_words)
+
+USB_BIT = CLK_HZ / 1.5e6       # clocks per low-speed bit (26.67 at 40 MHz)
+
+
+def usb_line_encode(packet):
+    """Bytes -> list of (D+, D-) per bit: stuffing after six 1s, NRZI (0 toggles),
+    starting from J, then EOP = 2 x SE0 + J. Low speed: J = (0, 1), K = (1, 0)."""
+    bits = [(b >> i) & 1 for b in packet for i in range(8)]
+    stuffed, ones = [], 0
+    for b in bits:
+        stuffed.append(b)
+        ones = ones + 1 if b else 0
+        if ones == 6:
+            stuffed.append(0)
+            ones = 0
+    level, line = 0, []             # D+ level, J = 0
+    for b in stuffed:
+        if b == 0:
+            level ^= 1
+        line.append((level, level ^ 1))
+    return line + [(0, 0), (0, 0), (0, 1)]
+
+
+def usb_line_decode(trace, bit=USB_BIT):
+    """Per-clock (D+, D-) trace -> (bytes, eop_ok). Independent of the firmware."""
+    start = next(i for i, (dp, dm) in enumerate(trace) if dp == 1 and dm == 0)  # first K
+    t, prev, ones, bits = start + bit / 2, 0, 0, []
+    while True:
+        dp, dm = trace[int(t)]
+        if dp == 0 and dm == 0:                           # SE0: measure the whole run
+            s0 = e0 = int(t)
+            while s0 > 0 and trace[s0 - 1] == (0, 0):
+                s0 -= 1
+            while e0 < len(trace) and trace[e0] == (0, 0):
+                e0 += 1
+            j_mid = e0 + int(bit / 2)
+            after = trace[j_mid] if j_mid < len(trace) else None
+            eop_ok = abs((e0 - s0) - 2 * bit) <= bit / 2 and after == (0, 1)
+            break
+        assert dm == dp ^ 1, f"D+/D- not differential at {int(t)}"
+        b = 1 if dp == prev else 0
+        prev = dp
+        if ones == 6:                                     # stuff bit: must be 0, dropped
+            assert b == 0, "missing stuff bit"
+            ones = 0
+        else:
+            bits.append(b)
+            ones = ones + 1 if b else 0
+        t += bit
+    assert len(bits) % 8 == 0, f"{len(bits)} bits is not whole bytes"
+    return [sum(bits[i + k] << k for k in range(8)) for i in range(0, len(bits), 8)], eop_ok
+
+
+async def usb_setup(dut, tx=True, rx=True):
+    b = await boot(dut)
+    h = b.host
+    ptx = example("usb_ls_tx.pe")
+    prx = example("usb_ls_rx.pe", origin=len(ptx.words))
+    await h.load(ptx.words + prx.words)
+    div = CLK_HZ / (4 * 1.5e6)
+    if tx:
+        await h.configure(0, ptx, clkdiv=div, out_base=8, out_count=2, set_base=8, set_count=2,
+                          nrzi_tx=True, out_diff=True, stuff_len=6,
+                          autopull=True, pull_thresh=32)
+        await h.start(0, ptx.origin)
+    if rx:
+        await h.configure(1, prx, clkdiv=div, in_base=10, nrzi_rx=True, stuff_len=6,
+                          stuff_path_rx=True, destuff=True, autopush=True, push_thresh=32,
+                          sync_load=2 * 256)            # samples centred in each bit
+        await h.start(1, prx.origin)
+    return b, h
+
+
+PACKETS = [
+    usb_token_packet(PID_SETUP, 0, 0),
+    usb_data_packet(PID_DATA0, [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x40, 0x00]),  # GET_DESCRIPTOR
+    usb_data_packet(PID_DATA0, [0xFF, 0xFF, 0x7F, 0xFE, 0x3F, 0xFF]),            # heavy stuffing
+]
+
+
+@cocotb.test()
+async def test_usb_ls_tx_line_coding(dut):
+    """TX firmware: D+/D- waveform decoded by an independent USB line decoder gives back the
+    packet bytes, with correct stuffing, differential signalling and a 2-bit SE0 + J EOP."""
+    for pkt in PACKETS:
+        b, h = await usb_setup(dut, rx=False)
+        cap = cocotb.start_soon(capture_pair(dut, b, 8, 9, int((len(pkt) * 8 * 1.2 + 10) * USB_BIT)
+                                             + 2000))
+        await h.push(0, usb_tx_words(pkt))
+        trace = await cap
+        got, eop_ok = usb_line_decode(trace)
+        assert got == pkt, f"{[hex(v) for v in got]} != {[hex(v) for v in pkt]}"
+        assert eop_ok, "bad EOP"
+
+
+async def capture_pair(dut, board, p_plus, p_minus, cycles):
+    trace = []
+    for _ in range(cycles):
+        await FallingEdge(dut.clk)
+        trace.append((board.out(p_plus), board.out(p_minus)))
+    return trace
+
+
+@cocotb.test()
+async def test_usb_ls_rx_decodes_independent_encoder(dut):
+    """RX firmware: packets from an independent USB line encoder are received byte-exact
+    (SYNC dropped) with the sender's clock 0.5 % fast or slow (measured limit: +-0.6 % fails),
+    and the USB CRC16 of the data packets checks out."""
+    b, h = await usb_setup(dut, tx=False)
+    b.set_in(10, 0)
+    b.set_in(11, 1)                                      # idle J
+    await ClockCycles(dut.clk, 50)
+    for rate, pkt in [(r, p) for r in (1.001, 1.005, 0.995) for p in PACKETS]:
+        bit = USB_BIT / rate
+        line = usb_line_encode(pkt)
+        t = 0.0
+        now = 0
+        for dp, dm in line:
+            b.set_in(10, dp)
+            b.set_in(11, dm)
+            t += bit
+            await ClockCycles(dut.clk, int(round(t)) - now)
+            now = int(round(t))
+        await ClockCycles(dut.clk, 300)
+        st = await h.status()
+        assert st["events"] & 1, "no end-of-packet event"
+        got = usb_rx_bytes(await h.pop(1, st["rx"][1]))
+        await h.write_reg(GLOBAL, G_EVENTS, 1 << 8)      # clear event 0
+        assert got == pkt[1:], f"{[hex(v) for v in got]} != {[hex(v) for v in pkt[1:]]}"
+        if len(pkt) > 4:
+            assert usb_crc16(got[1:-2]) == got[-2] | got[-1] << 8
+
+
+@cocotb.test()
+async def test_usb_ls_loopback_two_engines(dut):
+    """Engine 0 transmits, engine 1 receives (D+/D- wired P8->P10, P9->P11)."""
+    b, h = await usb_setup(dut)
+
+    async def wire():
+        while True:
+            await FallingEdge(dut.clk)
+            b.set_in(10, b.out(8))
+            b.set_in(11, b.out(9))
+    w = cocotb.start_soon(wire())
+    await ClockCycles(dut.clk, 50)
+    for pkt in PACKETS:
+        await h.push(0, usb_tx_words(pkt))
+        await ClockCycles(dut.clk, int((len(pkt) * 8 * 1.2 + 10) * USB_BIT) + 1000)
+        st = await h.status()
+        got = usb_rx_bytes(await h.pop(1, st["rx"][1]))
+        await h.write_reg(GLOBAL, G_EVENTS, 1 << 8)
+        assert got == pkt[1:], f"{[hex(v) for v in got]} != {[hex(v) for v in pkt[1:]]}"
+    w.cancel()

@@ -1,0 +1,29 @@
+; USB low-speed transmitter (1.5 Mbit/s): NRZI + bit stuffing + D+/D- pair + EOP.
+; 4 ticks per bit: clkdiv = clk / (4 * 1.5 MHz)   (6.6667 at 40 MHz).
+; Pins: OUT_BASE = SET_BASE = D+, OUT_COUNT = SET_COUNT = 2 (D+, D-).
+; Config: nrzi_tx, out_diff (D- = NOT D+), stuff_len = 6 (count ones, TX path),
+;         OSR shift right (USB is LSB first), autopull 32.
+; Host: push usb_tx_words(packet) (sw/pe_host.py): [number of bits - 1, data words...],
+;       packet = SYNC, PID, data, CRC (raw bytes; this program does the line coding).
+.program usb_ls_tx
+    set pindirs, 3
+    set pins, 0b10              ; idle J: D+ low, D- high (also sets the NRZI level)
+.wrap_target
+    pull                        ; bit count - 1
+    mov x, osr
+    out null, 32                ; mark OSR empty: data words now autopull
+bit:
+    out pins, 1   [1]           ; ticks 0-1: next data bit through NRZI onto D+/D-
+    jmp stuff, stuff            ; tick 2: six ones in a row -> a stuff bit is due
+    jmp x--, bit                ; tick 3
+eop:
+    set pins, 0b00 [7]          ; SE0 for 2 bit times
+    set pins, 0b10 [3]          ; J for 1 bit time, then idle
+.wrap
+stuff:
+    jmp x--, stuff_mid          ; tick 3: count the data bit just sent
+    mov pins, null [3]          ; it was the last one: stuff bit, then EOP
+    jmp eop
+stuff_mid:
+    mov pins, null [2]          ; stuff bit: a 0, i.e. an NRZI transition (ticks 4-6)
+    jmp bit                     ; tick 7

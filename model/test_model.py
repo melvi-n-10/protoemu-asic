@@ -499,3 +499,23 @@ def test_stuff_condition_for_tx_firmware():
     exp = usb_encode(bits)
     assert len(exp) > len(bits)
     assert line[:len(exp)] == exp
+
+
+def test_out_diff_drives_complement_on_next_pin():
+    """USB-style pair: D+ carries NRZI, D- is always its complement; SET drives both directly."""
+    s, e, _ = setup("set pins, 2\nout pins, 1\nout pins, 1\nmov pins, null\nwait 1 gpio 15",
+                    nrzi_tx=True, out_diff=True, out_base=4, out_count=2, set_base=4, set_count=2)
+    e.osr, e.osr_count = 0b10, 0
+    levels = []
+    for _ in range(5):
+        s.step(0)
+        levels.append((pin(e.out_val, 4), pin(e.out_val, 5)))
+    assert levels[0] == (0, 1)                       # J (SET, bypasses the coder)
+    assert all(dp != dm for dp, dm in levels[1:4])   # always complementary while coding
+    assert levels[1] == (1, 0) and levels[2] == (1, 0) and levels[3] == (0, 1)  # 0 toggles, 1 holds
+
+
+def test_status_reports_isr_bit_count():
+    s, e, _ = setup("in null, 5\nin null, 6\nmov x, status\nwait 1 gpio 15")
+    run(s, 6)
+    assert (e.x >> 18) & 63 == 11

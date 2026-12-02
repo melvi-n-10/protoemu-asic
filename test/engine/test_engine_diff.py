@@ -121,6 +121,7 @@ def rand_cfg(rng, plen):
     c.nrzi_tx = rng.random() < 0.3
     c.nrzi_rx = rng.random() < 0.3
     c.nrzi_toggle_on_one = rng.random() < 0.5
+    c.out_diff = rng.random() < 0.3
     c.stuff_len = rng.choice([0, 0, 1, 2, 3, 6, rng.randint(1, 15)])
     c.stuff_same = rng.random() < 0.5
     c.stuff_path_rx = rng.random() < 0.5
