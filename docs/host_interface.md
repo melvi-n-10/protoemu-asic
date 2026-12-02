@@ -41,7 +41,7 @@ transaction can end after any whole word without losing the next one.
 
 | Addr | Name | Fields |
 |---|---|---|
-| 0 | `CTRL` | `[0]` enable, `[1]` restart (write 1: PC ← start_pc, clears delay/divider/EXEC/WAIT state), `[12:8]` start_pc |
+| 0 | `CTRL` | `[0]` enable, `[1]` restart (write 1: PC ← start_pc, clears delay/divider/WAIT state), `[12:8]` start_pc |
 | 1 | `CLKDIV` | `[23:0]` divider, 16.8 fixed point (1.0 = `0x100`) |
 | 2 | `EXECCTRL` | `[4:0]` wrap_bottom, `[12:8]` wrap_top, `[19:16]` jmp_pin, `[21:20]` side_count |
 | 3 | `SHIFTCTRL` | `[0]` in_shift_right, `[1]` out_shift_right, `[2]` autopush, `[3]` autopull, `[13:8]` push_thresh (1–32), `[21:16]` pull_thresh (1–32) |

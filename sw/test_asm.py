@@ -69,8 +69,8 @@ def test_random_round_trip():
             f"wait {rng.randrange(2)} {rng.choice(['gpio', 'pin', 'edge'])} {rng.randrange(16)}{rng.choice(['', ' timeout', ' sync', ' timeout sync'])}",
             f"wait {rng.randrange(2)} evt {rng.randrange(8)}",
             f"in {rng.choice(['pins', 'x', 'y', 'null', 'isr', 'osr'])}, {rng.randint(1, 32)}",
-            f"out {rng.choice(['pins', 'x', 'y', 'null', 'pindirs', 'pc', 'isr', 'exec'])}, {rng.randint(1, 32)}",
-            f"mov {rng.choice(['pins', 'x', 'pindirs', 'exec', 'pc', 'isr', 'osr'])}, {rng.choice(['', '~', '::'])}{rng.choice(['pins', 'x', 'y', 'null', 'status', 'isr', 'osr', 'crc', 'time'])}",
+            f"out {rng.choice(['pins', 'x', 'y', 'null', 'pindirs', 'pc', 'isr'])}, {rng.randint(1, 32)}",
+            f"mov {rng.choice(['pins', 'x', 'pindirs', 'pc', 'isr', 'osr'])}, {rng.choice(['', '~', '::'])}{rng.choice(['pins', 'x', 'y', 'null', 'status', 'isr', 'osr', 'crc', 'time'])}",
             f"set {rng.choice(['pins', 'x', 'y', 'pindirs'])}, {rng.randrange(256)}",
             f"add {rng.choice('xy')}, {rng.randint(-512, 511)}",
             f"cmplt {rng.choice('xy')}, {rng.randrange(1024)}",
@@ -87,6 +87,7 @@ def test_random_round_trip():
     "jmp nowhere", "jmp 32", "set x, 256", "in pins, 0", "in pins, 33",
     "wait 2 pin 0", "wait 1 evt 8", "wait 1 pattern 1, 2", "add x, 512",
     "frob x", "out pins, 1 side 1", "evt set 8", "jmp evt 9, 0",
+    "out exec, 32", "mov exec, x",          # EXEC was removed (isa.md decision 6)
 ])
 def test_errors(bad):
     with pytest.raises(AsmError):
@@ -113,3 +114,13 @@ def test_origin_offsets_labels_and_wrap():
     assert jmp_start and all((w & 31) == p8.labels["start"] for w in jmp_start)
     with pytest.raises(AsmError):
         assemble("nop\n" * 10, origin=25)
+
+
+def test_defines_override_and_expressions():
+    src = ".define ADDR 0x50\ncmpeq x, ADDR * 2 + 1\nset y, (ADDR >> 4) - 1"
+    p = assemble(src)
+    assert disassemble(p.words[0]) == "cmpeq x, 161" and disassemble(p.words[1]) == "set y, 4"
+    p = assemble(src, defines={"ADDR": 0x3C})
+    assert disassemble(p.words[0]) == "cmpeq x, 121"
+    with pytest.raises(AsmError):
+        assemble("set x, __import__('os')")

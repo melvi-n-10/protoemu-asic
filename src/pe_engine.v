@@ -17,7 +17,7 @@ module pe_engine (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        en,
-    input  wire        restart,             // host restart: PC <- start_pc, clear delay/divider/exec/wait
+    input  wire        restart,             // host restart: PC <- start_pc, clear delay/divider/wait
     input  wire [4:0]  start_pc,
 
     // ---- configuration (see EngineConfig in the model) ----
@@ -92,8 +92,6 @@ module pe_engine (
   reg        r_z, r_to;
   reg [24:0] r_acc;
   reg [5:0]  r_dly;
-  reg        r_exec_valid;
-  reg [23:0] r_exec_word;
   reg [15:0] r_wait_ticks;
   reg        r_waiting;
   reg [31:0] r_crc;
@@ -115,8 +113,6 @@ module pe_engine (
   reg        n_z, n_to;
   reg [24:0] n_acc;
   reg [5:0]  n_dly;
-  reg        n_exec_valid;
-  reg [23:0] n_exec_word;
   reg [15:0] n_wait_ticks;
   reg        n_waiting;
   reg [31:0] n_crc;
@@ -196,12 +192,9 @@ module pe_engine (
   reg [13:0] o;
   reg [2:0]  delay_bits;
   reg [5:0]  delay;
-  reg        from_exec;
   reg        done;
   reg        jump;
   reg [4:0]  jump_to;
-  reg        new_exec_v;
-  reg [23:0] new_exec;
   reg [15:0] pins_rel;
   reg        cond_ok;
   reg [5:0]  n_bits;
@@ -230,7 +223,6 @@ module pe_engine (
     n_pc = r_pc; n_x = r_x; n_y = r_y; n_isr = r_isr; n_osr = r_osr;
     n_isr_count = r_isr_count; n_osr_count = r_osr_count;
     n_z = r_z; n_to = r_to; n_acc = r_acc; n_dly = r_dly;
-    n_exec_valid = r_exec_valid; n_exec_word = r_exec_word;
     n_wait_ticks = r_wait_ticks; n_waiting = r_waiting;
     n_crc = r_crc; n_crc_on = r_crc_on; n_run = r_run; n_run_last = r_run_last;
     n_nrzi_tx_level = r_nrzi_tx_level; n_nrzi_rx_prev = r_nrzi_rx_prev;
@@ -240,8 +232,8 @@ module pe_engine (
 
     // scratch defaults (avoid latches)
     word = 24'd0; op = 4'd0; ds = 6'd0; o = 14'd0; delay_bits = 3'd6; delay = 6'd0;
-    from_exec = 1'b0; done = 1'b1; jump = 1'b0; jump_to = 5'd0;
-    new_exec_v = 1'b0; new_exec = 24'd0; pins_rel = 16'd0; cond_ok = 1'b0;
+    done = 1'b1; jump = 1'b0; jump_to = 5'd0;
+    pins_rel = 16'd0; cond_ok = 1'b0;
     n_bits = 6'd0; data = 32'd0; v = 32'd0; b0 = 1'b0; drop = 1'b0; stall = 1'b0;
     tmp_bit = 1'b0; sum_count = 7'd0; pidx = 4'd0; run_tmp = 4'd0; sext = 32'd0;
     r = 32'd0; wt = 16'd0;
@@ -257,14 +249,13 @@ module pe_engine (
     end else if (r_dly != 6'd0) begin
       if (tick) n_dly = r_dly - 6'd1;
     end else begin
-      word      = r_exec_valid ? r_exec_word : instr;
+      word      = instr;
       op        = word[23:20];
       if (tick || (op == 4'd1 && r_waiting)) begin   // isa.md 11.3
         ds         = word[19:14];
         o          = word[13:0];
         delay_bits = 3'd6 - {1'b0, cfg_side_count};
         delay      = ds & ((6'd1 << delay_bits) - 6'd1);
-        from_exec  = r_exec_valid;
         pins_rel   = rotr16(pins, cfg_in_base);
 
         case (op)
@@ -421,7 +412,7 @@ module pe_engine (
                 3'd4: n_out_en = wpins(r_out_en, cfg_out_base, cfg_out_count, data);
                 3'd5: begin jump = 1'b1; jump_to = data[4:0]; end
                 3'd6: begin n_isr = data; n_isr_count = n_bits; end
-                3'd7: begin new_exec_v = 1'b1; new_exec = data[23:0]; end
+                // 3'd7: reserved (was EXEC, removed: isa.md decision 6) -> acts as NULL
                 default: ;
               endcase
             end
@@ -481,7 +472,7 @@ module pe_engine (
               3'd1: n_x = v;
               3'd2: n_y = v;
               3'd3: n_out_en = wpins(r_out_en, cfg_out_base, cfg_out_count, v);
-              3'd4: begin new_exec_v = 1'b1; new_exec = v[23:0]; end
+              3'd4: ;   // reserved (was EXEC, removed: isa.md decision 6)
               3'd5: begin jump = 1'b1; jump_to = v[4:0]; end
               3'd6: begin n_isr = v; n_isr_count = 6'd0; end
               default: begin n_osr = v; n_osr_count = 6'd0; end
@@ -547,11 +538,9 @@ module pe_engine (
                             {26'd0, ds} >> delay_bits);
 
         if (done) begin
-          n_exec_valid = new_exec_v;
-          n_exec_word  = new_exec_v ? new_exec : r_exec_word;
           if (jump)
             n_pc = jump_to;
-          else if (!from_exec)
+          else
             n_pc = (r_pc == cfg_wrap_top) ? cfg_wrap_bottom : r_pc + 5'd1;
           n_dly = delay;
         end
@@ -568,7 +557,6 @@ module pe_engine (
       r_pc <= 5'd0; r_x <= 32'd0; r_y <= 32'd0; r_isr <= 32'd0; r_osr <= 32'd0;
       r_isr_count <= 6'd0; r_osr_count <= 6'd32;
       r_z <= 1'b0; r_to <= 1'b0; r_acc <= 25'd0; r_dly <= 6'd0;
-      r_exec_valid <= 1'b0; r_exec_word <= 24'd0;
       r_wait_ticks <= 16'd0; r_waiting <= 1'b0;
       r_crc <= 32'd0; r_crc_on <= 1'b0; r_run <= 4'd0; r_run_last <= 1'b0;
       r_nrzi_tx_level <= 1'b1; r_nrzi_rx_prev <= 1'b1;
@@ -576,12 +564,11 @@ module pe_engine (
     end else if (restart) begin
       // Engine.restart(): only control state is reset; registers, FIFOs, pins keep values
       r_pc <= start_pc; r_dly <= 6'd0; r_acc <= 25'd0;
-      r_exec_valid <= 1'b0; r_waiting <= 1'b0; r_prev_pins <= pins;
+      r_waiting <= 1'b0; r_prev_pins <= pins;
     end else begin
       r_pc <= n_pc; r_x <= n_x; r_y <= n_y; r_isr <= n_isr; r_osr <= n_osr;
       r_isr_count <= n_isr_count; r_osr_count <= n_osr_count;
       r_z <= n_z; r_to <= n_to; r_acc <= n_acc; r_dly <= n_dly;
-      r_exec_valid <= n_exec_valid; r_exec_word <= n_exec_word;
       r_wait_ticks <= n_wait_ticks; r_waiting <= n_waiting;
       r_crc <= n_crc; r_crc_on <= n_crc_on; r_run <= n_run; r_run_last <= n_run_last;
       r_nrzi_tx_level <= n_nrzi_tx_level; r_nrzi_rx_prev <= n_nrzi_rx_prev;

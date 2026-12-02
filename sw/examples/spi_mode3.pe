@@ -1,0 +1,9 @@
+; SPI mode 3 controller (CPOL=1, CPHA=1): idle high, data changes on the falling (leading)
+; edge, sampled on the rising (trailing) edge. Side-set = SCK. 4 ticks per bit.
+.program spi_mode3
+.side_set 1
+.wrap_target
+    out pins, 1   side 1        ; stalls here with SCK high (idle); next bit onto MOSI
+    nop           side 0 [1]    ; leading edge
+    in  pins, 1   side 1        ; trailing edge: sample MISO
+.wrap

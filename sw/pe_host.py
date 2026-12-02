@@ -186,3 +186,16 @@ def i2c_read_byte(nack=False):
 def i2c_result(word):
     """RX word -> (byte, acked)."""
     return (word >> 1) & 0xFF, (word & 1) == 0
+
+
+# ---- I2C target helpers (sw/examples/i2c_target.pe) ---------------------------
+def i2c_target_read_words(data):
+    """TX words for one read transaction: frame = [ACK slot][8 data bits], MSB first.
+    The first frame's slot is 0 (the target ACKs its address); later slots are 1 (release
+    SDA while the controller ACKs the previous byte)."""
+    return [((0 if i == 0 else 1) << 31) | ((b & 0xFF) << 23) for i, b in enumerate(data)]
+
+
+def i2c_target_written(words):
+    """RX words -> bytes the controller wrote."""
+    return [w & 0xFF for w in words]

@@ -1,0 +1,10 @@
+; SPI mode 1 controller (CPOL=0, CPHA=1): idle low, data changes on the rising (leading)
+; edge, sampled on the falling (trailing) edge. Side-set = SCK. 4 ticks per bit.
+; OUT_BASE = MOSI, IN_BASE = MISO, autopull/autopush 8, shift left (MSB first).
+.program spi_mode1
+.side_set 1
+.wrap_target
+    out pins, 1   side 0        ; stalls here with SCK low (idle); next bit onto MOSI
+    nop           side 1 [1]    ; leading edge
+    in  pins, 1   side 0        ; trailing edge: sample MISO
+.wrap

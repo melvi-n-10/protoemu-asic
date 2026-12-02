@@ -28,8 +28,8 @@ JMP_COND = {"": 0, "!x": 1, "x--": 2, "!y": 3, "y--": 4, "x!=y": 5, "pin": 6, "!
             "!osre": 8, "rx": 9, "z": 10, "!z": 11, "evt": 12, "to": 13, "stuff": 14, "txe": 15}
 WAIT_SRC = {"gpio": 0, "pin": 1, "evt": 2, "edge": 3, "pattern": 4}
 IN_SRC = {"pins": 0, "x": 1, "y": 2, "null": 3, "isr": 4, "osr": 5}
-OUT_DST = {"pins": 0, "x": 1, "y": 2, "null": 3, "pindirs": 4, "pc": 5, "isr": 6, "exec": 7}
-MOV_DST = {"pins": 0, "x": 1, "y": 2, "pindirs": 3, "exec": 4, "pc": 5, "isr": 6, "osr": 7}
+OUT_DST = {"pins": 0, "x": 1, "y": 2, "null": 3, "pindirs": 4, "pc": 5, "isr": 6}  # 7 reserved
+MOV_DST = {"pins": 0, "x": 1, "y": 2, "pindirs": 3, "pc": 5, "isr": 6, "osr": 7}  # 4 reserved
 MOV_SRC = {"pins": 0, "x": 1, "y": 2, "null": 3, "status": 4, "isr": 5, "osr": 6, "crc": 7,
            "time": 8}
 MOV_OP = {"": 0, "~": 1, "::": 2}
@@ -58,13 +58,23 @@ class Program:
 
 
 def _int(tok, defines, what="value"):
+    """Integer, .define name, or a simple expression of those with + - * << >> ( )."""
     tok = tok.strip()
     if tok in defines:
         return defines[tok]
     try:
         return int(tok, 0)
     except ValueError:
-        raise AsmError(f"bad {what} '{tok}'") from None
+        pass
+    if re.fullmatch(r"[\w\s+\-*()<>]+", tok):
+        expr = re.sub(r"[A-Za-z_]\w*", lambda m: str(defines[m.group()]) if m.group() in defines
+                      else m.group(), tok)
+        if re.fullmatch(r"[0-9xXa-fA-FbB\s+\-*()<>]+", expr):
+            try:
+                return int(eval(expr, {"__builtins__": {}}))   # digits and operators only
+            except Exception:
+                pass
+    raise AsmError(f"bad {what} '{tok}'")
 
 
 def _check(v, lo, hi, what):
@@ -77,9 +87,11 @@ def _strip_comment(line):
     return re.split(r";|//", line, maxsplit=1)[0].strip()
 
 
-def assemble(src: str, origin: int = 0) -> Program:
-    """Assemble `src` to run at instruction-memory address `origin` (labels and wrap are offset)."""
-    defines, labels = {}, {}
+def assemble(src: str, origin: int = 0, defines: dict = None) -> Program:
+    """Assemble `src` to run at instruction-memory address `origin` (labels and wrap are
+    offset). `defines` override `.define` values in the source (e.g. an I2C address)."""
+    overrides = dict(defines or {})
+    defines, labels = dict(overrides), {}
     side_count, wrap_bottom, wrap_top = 0, 0, None
     lines = []  # (lineno, text) of instructions
 
@@ -104,7 +116,8 @@ def assemble(src: str, origin: int = 0) -> Program:
                 elif d == ".wrap":
                     wrap_top = len(lines) - 1
                 elif d == ".define":
-                    defines[parts[1]] = _int(parts[2], defines)
+                    if parts[1] not in overrides:
+                        defines[parts[1]] = _int(" ".join(parts[2:]), defines)
                 elif d == ".program":
                     pass
                 else:
@@ -250,7 +263,9 @@ def _encode(line, labels, defines, side_count):
         if len(args) != 2:
             raise AsmError("set takes DST, IMM")
         dst = lookup(SET_DST, args[0], "set destination")
-        imm = _check(_int(args[1], defines), 0, 255, "set immediate")
+        # a label is allowed as the immediate: `set y, ret` + `mov pc, y` returns there
+        imm = labels[args[1]] if args[1] in labels else _int(args[1], defines)
+        imm = _check(imm, 0, 255, "set immediate")
         return word(OP["set"], (dst << 11) | imm)
 
     if mnem in ("add", "sub", "cmpeq", "cmplt", "and"):
@@ -317,7 +332,7 @@ def disassemble(w: int, side_count: int = 0) -> str:
         if dst == MOV_DST["y"] and src == MOV_SRC["y"] and mop == 0:
             s = "nop"
         else:
-            s = f"mov {_rev(MOV_DST)[dst]}, {_rev(MOV_OP).get(mop, '?')}" \
+            s = f"mov {_rev(MOV_DST).get(dst, f'dst{dst}')}, {_rev(MOV_OP).get(mop, '?')}" \
                 f"{_rev(MOV_SRC).get(src, f'src{src}')}"
     elif op == 6:
         s = f"set {_rev(SET_DST).get((o >> 11) & 7, '?')}, {o & 0xFF}"

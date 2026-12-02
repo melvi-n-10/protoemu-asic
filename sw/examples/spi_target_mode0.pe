@@ -1,0 +1,18 @@
+; SPI target (peripheral), mode 0. The chip answers an external SPI controller.
+; IN_BASE+0 = MOSI, IN_BASE+1 = SCK, IN_BASE+2 = CS_N, JMP_PIN = CS_N, OUT_BASE = MISO.
+; Autopush/autopull 8, shift left (MSB first). Preload TX FIFO with the reply bytes (<< 24).
+; Edges are caught within a clock (stalled WAITs poll every cycle): SCK up to ~clk/10.
+.program spi_target_mode0
+.wrap_target
+idle:
+    wait 0 pin 2            ; CS_N asserted
+    mov isr, null           ; drop bits of any aborted transfer
+    out pins, 1             ; first MISO bit must be ready before the first rising edge
+bit:
+    wait 1 edge 1           ; SCK rising: sample MOSI
+    in pins, 1
+    wait 0 edge 1           ; SCK falling: shift out the next MISO bit
+    out pins, 1
+    jmp pin, idle           ; CS_N released: back to idle
+    jmp bit
+.wrap

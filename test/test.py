@@ -505,3 +505,237 @@ async def test_i2c_controller_100khz_timing(dut):
     periods = [b2 - a for a, b2 in zip(rises, rises[1:]) if b2 - a < 1.2 * CLK_HZ / 100e3]  # within a byte
     want = CLK_HZ / 100e3
     assert periods and all(abs(p - want) <= 2 for p in periods), periods[:12]
+
+
+# ----------------------------------------------------------------------------
+# SPI modes 0-3 (controller) against an independent SPI target model,
+# and the SPI target firmware against an independent SPI controller model
+# ----------------------------------------------------------------------------
+class SpiTargetModel:
+    """Mode-aware SPI device on SCK=P10 (uo[2]), MOSI=P11 (uo[3]), MISO=P12 (ui[4])."""
+
+    def __init__(self, board, mode, reply):
+        self.b, self.cpol, self.cpha = board, mode >> 1, mode & 1
+        self.reply, self.got = list(reply), []
+
+    async def run(self, dut):
+        sck_prev = self.cpol
+        out = self.reply.pop(0)
+        rx = nbits = 0
+        if not self.cpha:                      # CPHA=0: first bit valid before the first edge
+            self.b.set_in(12, (out >> 7) & 1)
+        while True:
+            await FallingEdge(dut.clk)
+            sck = self.b.out(10)
+            if sck == sck_prev:
+                continue
+            leading = sck != self.cpol
+            sample = leading if not self.cpha else not leading
+            if sample:
+                rx = (rx << 1) | self.b.out(11)
+                nbits += 1
+                if nbits == 8:
+                    self.got.append(rx)
+                    rx = nbits = 0
+            else:                              # shift edge: drive the next MISO bit
+                if nbits == 0:                     # start of a new byte
+                    if self.cpha:                  # CPHA=1: first edge of the byte drives bit 7
+                        if self.got:
+                            out = self.reply.pop(0) if self.reply else 0
+                    else:                          # CPHA=0: previous byte done, load the next
+                        out = self.reply.pop(0) if self.reply else 0
+                self.b.set_in(12, (out >> (7 - nbits)) & 1)
+            sck_prev = sck
+
+
+@cocotb.test()
+async def test_spi_controller_all_four_modes(dut):
+    """Modes 0-3: bytes go out on MOSI and come back from an independent SPI device model
+    that samples and shifts on the edges the SPI spec assigns to each mode."""
+    for mode in range(4):
+        b = await boot(dut)
+        h = b.host
+        p = example(f"spi_mode{mode}.pe")
+        await h.load(p.words)
+        await h.configure(0, p, clkdiv=4, side_base=10, out_base=11, in_base=12,
+                          out_shift_right=False, in_shift_right=False,
+                          autopull=True, pull_thresh=8, autopush=True, push_thresh=8)
+        sent, reply = [0xA5, 0x3C, 0x81], [0x5A, 0xC3, 0x18]
+        await h.start(0)                       # FIFO empty: stalls with SCK at its idle level
+        await ClockCycles(dut.clk, 10)
+        assert b.out(10) == mode >> 1, f"mode {mode}: SCK not idle before transfer"
+        t = SpiTargetModel(b, mode, reply)     # device attaches (CS asserted) once SCK is idle
+        task = cocotb.start_soon(t.run(dut))
+        await h.push(0, [d << 24 for d in sent])
+        await ClockCycles(dut.clk, 3 * 8 * 16 + 800)
+        got = [v & 0xFF for v in await h.pop(0, 3)]
+        task.cancel()
+        idle = b.out(10)
+        assert t.got == sent, f"mode {mode}: device received {[hex(v) for v in t.got]}"
+        assert got == reply, f"mode {mode}: chip received {[hex(v) for v in got]}"
+        assert idle == mode >> 1, f"mode {mode}: SCK idles at {idle}"
+        dut._log.info(f"SPI mode {mode} OK")
+
+
+@cocotb.test()
+async def test_spi_target_mode0(dut):
+    """The chip as an SPI peripheral: an external controller model (SCK = clk/16) exchanges
+    3 bytes with it; MOSI=P8, SCK=P9, CS_N=P10 in, MISO=P11 out."""
+    b = await boot(dut)
+    h = b.host
+    p = example("spi_target_mode0.pe")
+    await h.load(p.words)
+    await h.configure(0, p, in_base=8, jmp_pin=10, out_base=11,
+                      out_shift_right=False, in_shift_right=False,
+                      autopull=True, pull_thresh=8, autopush=True, push_thresh=8)
+    reply, sent = [0xDE, 0xAD, 0x42], [0x13, 0x37, 0xF0]
+    b.set_in(10, 1)
+    b.set_in(9, 0)
+    await h.push(0, [r << 24 for r in reply])
+    await h.start(0)
+    await ClockCycles(dut.clk, 10)
+    half = 8                                    # SCK = clk/16
+    b.set_in(10, 0)                             # CS_N low
+    await ClockCycles(dut.clk, 3 * half)
+    got = []
+    for byte in sent:
+        v = 0
+        for i in range(7, -1, -1):
+            b.set_in(8, (byte >> i) & 1)        # MOSI set while SCK low
+            await ClockCycles(dut.clk, half)
+            v = (v << 1) | b.out(11)            # controller samples MISO at the rising edge
+            b.set_in(9, 1)
+            await ClockCycles(dut.clk, half)
+            b.set_in(9, 0)
+        got.append(v)
+    await ClockCycles(dut.clk, 3 * half)
+    b.set_in(10, 1)
+    await ClockCycles(dut.clk, 20)
+    assert got == reply, f"controller received {[hex(v) for v in got]}"
+    assert [v & 0xFF for v in await h.pop(0, 3)] == sent
+
+
+# ----------------------------------------------------------------------------
+# I2C target firmware against an independent I2C controller model
+# ----------------------------------------------------------------------------
+from pe_host import i2c_target_read_words, i2c_target_written  # noqa: E402
+
+I2C_HALF = 40          # controller SCL half period in clocks (500 kHz at 40 MHz)
+
+
+class I2CBus:
+    """Open-drain bus P0 = SDA, P1 = SCL: line = controller AND chip (the chip pulls low
+    when uio_oe[0] is 1). The controller model only sets what it wants."""
+
+    def __init__(self, dut, board):
+        self.dut, self.b = dut, board
+        self.sda = self.scl = 1
+        cocotb.start_soon(self._resolve())
+
+    async def _resolve(self):
+        while True:
+            chip_low = int(self.dut.uio_oe.value) & 1
+            self.b.set_in(0, self.sda & (0 if chip_low else 1))
+            self.b.set_in(1, self.scl)
+            await FallingEdge(self.dut.clk)
+
+    def line_sda(self):
+        return self.b.uio & 1
+
+    async def half(self):
+        await ClockCycles(self.dut.clk, I2C_HALF)
+
+    async def start(self):
+        self.sda, self.scl = 1, 1
+        await self.half()
+        self.sda = 0
+        await self.half()
+        self.scl = 0
+        await self.half()
+
+    async def stop(self):
+        self.sda = 0
+        await self.half()
+        self.scl = 1
+        await self.half()
+        self.sda = 1
+        await ClockCycles(self.dut.clk, 6 * I2C_HALF)   # bus free time
+
+    async def bit(self, v):
+        self.sda = v
+        await self.half()
+        self.scl = 1
+        await self.half()
+        r = self.line_sda()
+        self.scl = 0
+        return r
+
+    async def write(self, byte):
+        for i in range(7, -1, -1):
+            await self.bit((byte >> i) & 1)
+        return (await self.bit(1)) == 0       # True = ACKed
+
+    async def read(self, ack):
+        v = 0
+        for _ in range(8):
+            v = (v << 1) | await self.bit(1)
+        await self.bit(0 if ack else 1)
+        return v
+
+
+async def i2c_target_setup(dut, addr=0x50):
+    b = await boot(dut)
+    h = b.host
+    p = assemble(open(os.path.join(EX, "i2c_target.pe")).read(), defines={"ADDR": addr})
+    await h.load(p.words)
+    await h.configure(0, p, in_base=0, jmp_pin=1, out_base=0, out_count=1, set_base=0,
+                      set_count=1, out_shift_right=False, in_shift_right=False,
+                      timeout=3 * I2C_HALF)
+    await h.set_pins(owner_e1=0, open_drain=0b1)
+    bus = I2CBus(dut, b)
+    await ClockCycles(dut.clk, 5)
+    await h.start(0)
+    await ClockCycles(dut.clk, 20)
+    return b, h, bus
+
+
+@cocotb.test()
+async def test_i2c_target_write_and_read(dut):
+    """The chip as I2C target at 0x50: a controller model writes 3 bytes (all ACKed, host
+    receives them), then reads 3 bytes the host preloaded (last one NACKed by the controller)."""
+    b, h, bus = await i2c_target_setup(dut)
+    await bus.start()
+    acks = [await bus.write(0x50 << 1)] + [await bus.write(d) for d in (0x11, 0x22, 0x33)]
+    await bus.stop()
+    assert acks == [True] * 4, acks
+    st = await h.status()
+    assert i2c_target_written(await h.pop(0, st["rx"][0])) == [0x11, 0x22, 0x33]
+
+    await h.push(0, i2c_target_read_words([0x5A, 0xC3, 0x81]))
+    await bus.start()
+    assert await bus.write(0x50 << 1 | 1)
+    got = [await bus.read(ack=True), await bus.read(ack=True), await bus.read(ack=False)]
+    await bus.stop()
+    assert got == [0x5A, 0xC3, 0x81], [hex(v) for v in got]
+
+    # and again, to show it returned to idle cleanly after the STOP
+    await bus.start()
+    assert await bus.write(0x50 << 1) and await bus.write(0x99)
+    await bus.stop()
+    assert i2c_target_written(await h.pop(0, 1)) == [0x99]
+
+
+@cocotb.test()
+async def test_i2c_target_ignores_other_addresses(dut):
+    """Another device's address gets no ACK, and its data bytes are not mistaken for a START."""
+    b, h, bus = await i2c_target_setup(dut, addr=0x3C)
+    await bus.start()
+    assert not await bus.write(0x50 << 1)            # NACK: not our address
+    for d in (0xFF, 0x00, 0x78, 0x79):                # data with 0x3C<<1 patterns inside
+        await bus.write(d)
+    await bus.stop()
+    assert (await h.status())["rx"][0] == 0
+    await bus.start()
+    assert await bus.write(0x3C << 1) and await bus.write(0x42)
+    await bus.stop()
+    assert i2c_target_written(await h.pop(0, 1)) == [0x42]

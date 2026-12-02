@@ -71,16 +71,12 @@ def cov_hook(e, word, done, tick, info):
     elif op == 3 and done:
         if c.autopull and info["c"].autopull:
             cov("out.autopull_mode")
-        if (o >> 11) & 7 == 7:
-            cov("out.exec")
         if (o >> 11) & 7 == 0 and c.nrzi_tx:
             cov("out.nrzi")
     elif op == 4:
         cov(f"{'pull' if (o >> 13) & 1 else 'push'}.{'done' if done else 'stall'}")
     elif op == 7 and done:
         cov(f"alu.{['add', 'cmpeq', 'cmplt', 'and'][(o >> 10) & 3] if (o >> 10) & 7 < 4 else 'reserved'}")
-    if e.exec_word is not None and word == e.exec_word:
-        cov("exec.ran")
     if c.side_count:
         cov("sideset")
     if e.crc_on and c.crc_feed_out | c.crc_feed_in and op in (2, 3) and (o & 31) == 1:
@@ -94,7 +90,7 @@ REQUIRED = (
     + [f"jmp.{n}.taken" for n in JMP_NAMES] + [f"jmp.{n}.not" for n in JMP_NAMES[1:]]
     + [f"wait.{n}.met" for n in WAIT_NAMES]
     + ["wait.timeout", "wait.sync", "wait.done_between_ticks", "in.pins", "in.nrzi",
-       "in.destuff_drop", "in.autopush_fired", "out.exec", "out.nrzi", "exec.ran", "sideset",
+       "in.destuff_drop", "in.autopush_fired", "out.nrzi", "sideset",
        "push.done", "push.stall", "pull.done", "pull.stall",
        "alu.add", "alu.cmpeq", "alu.cmplt", "alu.and"]
 )
@@ -217,7 +213,6 @@ STATE = {  # model attribute -> RTL register in pe_engine
 def rtl_state(dut):
     d = dut.dut
     s = {k: int(getattr(d, v).value) for k, v in STATE.items()}
-    s["exec"] = int(d.r_exec_word.value) if int(d.r_exec_valid.value) else None
     s["ev_flags"] = int(dut.u_ev.flags.value)
     s["irq"] = int(dut.u_ev.irq.value)
     s["tx_level"] = int(dut.u_tx.cnt.value)
@@ -227,7 +222,6 @@ def rtl_state(dut):
 
 def model_state(e, ev):
     s = {k: int(getattr(e, k)) for k in STATE}
-    s["exec"] = e.exec_word
     s["ev_flags"] = ev.flags
     s["irq"] = ev.irq
     s["tx_level"] = len(e.tx_fifo)
@@ -289,7 +283,7 @@ async def run_trial(dut, rng, trial):
             rtl_head = int(dut.rx_head.value)
 
         # ---- model: engine step, event commit, then host FIFO operations
-        word = e.exec_word if e.exec_word is not None else imem[e.pc]
+        word = imem[e.pc]
         history.append(f"t={t:4d} pc={e.pc:2d} dly={e.dly:2d} {disassemble(word, cfg.side_count)}")
         e.step(pins, t)
         ev.commit()

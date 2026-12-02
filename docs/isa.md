@@ -96,8 +96,8 @@ Example: `SIDE_COUNT = 1` gives 1 side-set bit and a delay of up to 31.
 | field | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 |---|---|---|---|---|---|---|---|---|
 | `IN` src | PINS | X | Y | NULL | ISR | OSR | — | — |
-| `OUT` dst | PINS | X | Y | NULL | PINDIRS | PC | ISR | EXEC |
-| `MOV` dst | PINS | X | Y | PINDIRS | EXEC | PC | ISR | OSR |
+| `OUT` dst | PINS | X | Y | NULL | PINDIRS | PC | ISR | (reserved, = NULL) |
+| `MOV` dst | PINS | X | Y | PINDIRS | (reserved, no effect) | PC | ISR | OSR |
 | `SET` dst | PINS | X | Y | PINDIRS | — | — | — | — |
 
 `MOV` sources (4 bits): `PINS, X, Y, NULL, STATUS, ISR, OSR, CRC, TIME` (TIME is the
@@ -222,6 +222,11 @@ frame_err:
    pass gets the engine to about 5K cells. Event flags, pin owner bits and the host map keep room
    for 4 engines so nothing else changes if engines are added back.
 5. **(M4) No FIFO joining.** Each engine has a fixed 4-deep TX and RX FIFO.
+6. **(2026-12-02) EXEC removed.** `OUT EXEC` / `MOV EXEC` (run a data word as the next
+   instruction) were used by no program or host feature, cost 487 cells and 48 flops, and the
+   EXEC select was the start of every failing path in the first layout's slow corner. Their
+   encodings (`OUT` dst 7, `MOV` dst 4) are reserved: `OUT` dst 7 behaves like `NULL`,
+   `MOV` dst 4 does nothing. The assembler rejects `exec`.
 
 ## 11. Cycle-level semantics (contract between RTL and the Python model)
 
@@ -270,5 +275,5 @@ All times are in system clock cycles. `model/pe_model.py` implements exactly thi
     level, 16 `Z`, 17 `TO`. Other bits are 0.
 14. **JMP.** `X--` and `Y--` test before decrementing and always decrement. `JMP evt n` consumes
     the flag when it jumps.
-15. **EXEC.** `OUT EXEC` and `MOV EXEC` make the given word the next instruction evaluated. The PC
-    does not advance past it unless it is a taken jump.
+15. **Reserved destinations.** `OUT` dst 7 shifts OSR like `NULL`; `MOV` dst 4 has no effect
+    (EXEC was removed, decision 6).

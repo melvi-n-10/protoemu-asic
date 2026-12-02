@@ -366,11 +366,17 @@ def test_side_set_driven_while_stalled():
     assert all(pin(v, 6) == 1 for v in tr)
 
 
-def test_out_exec():
-    s, e, _ = setup("pull\nout exec, 32\nset y, 5\nwait 1 gpio 15")
-    e.host_push(assemble("set x, 42").words[0])
-    run(s, 20)
-    assert e.x == 42 and e.y == 5
+def test_reserved_exec_encodings_are_no_ops():
+    """OUT dst 7 acts as NULL and MOV dst 4 does nothing (EXEC removed, decision 6)."""
+    out7 = (3 << 20) | (7 << 11) | 8           # out <dst 7>, 8
+    mov4 = (5 << 20) | (4 << 11) | (1 << 5)    # mov <dst 4>, x
+    s = System()
+    s.load(0, [assemble("set x, 9").words[0], out7, mov4] + assemble("set y, 5\nwait 1 gpio 15").words)
+    e = s.engines[0]
+    e.osr, e.osr_count = 0xAB, 0
+    e.enable()
+    run(s, 10)
+    assert e.pc == 4 and e.x == 9 and e.y == 5 and e.osr == 0 and e.osr_count == 8
 
 
 def test_mov_status_and_time():

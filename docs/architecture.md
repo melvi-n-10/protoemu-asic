@@ -72,8 +72,8 @@ Global: pin owner (2 bits × 15 pins), open-drain mask, event flags, host IRQ ma
 | Protocol | How | Milestone |
 |---|---|---|
 | UART TX/RX, any baud | **done** (TX + RX on two engines at once, 115200 from 40 MHz) | M4 |
-| SPI modes 0–3, controller and target | mode 0 controller **done**; other modes and target pending | M4 |
-| I2C 100/400 kHz, controller and target | **controller done** (`i2c_controller.pe`: repeated START, NACK, clock stretching, tested against a target model); bus monitor done; target role pending | M4 |
+| SPI modes 0–3, controller and target | **done**: modes 0–3 controller (`spi_mode0..3.pe`, 2–3 words) tested against a mode-aware device model; mode 0 **target** (`spi_target_mode0.pe`, 9 words) tested against a controller model | M4 |
+| I2C 100/400 kHz, controller and target | **done**: controller (`i2c_controller.pe`, 29 words: repeated START, NACK, clock stretching); **target** (`i2c_target.pe`, 32 words: own address only, writes to RX FIFO, reads from TX FIFO, STOP by timeout; no repeated START); bus monitor (`i2c_monitor.pe`); each tested against an independent model of the other side | M4 |
 | JTAG, SWD, PS/2, 1-Wire, WS2812 | firmware only, to show post-fab flexibility | M5 |
 | USB low speed (1.5 Mbit/s) | NRZI + stuff condition + CRC5/16 + `sync`; external D+/D- PHY on a Pmod | M5 stretch |
 | CAN (classical) | stuff condition (5 identical bits) + CRC15 + `sync`; external transceiver on split pins | M5 stretch |
@@ -176,8 +176,11 @@ Local build with `CLOCK_PERIOD = 25`, `PL_TARGET_DENSITY_PCT = 45` (LibreLane 3.
 
 The runtime rules out GitHub's 6-hour job limit, so the submission will use Tiny Tapeout's
 custom-GDS route (hardened locally), as the competition FAQ allows. Reducing the wire-heavy
-logic (EXEC select, instruction-memory read ports, FIFO depth, per-engine CRC) is planned to
-cut routing time before the final build.
+logic was evaluated (2026-12-02): EXEC removed (−487 cells, −48 flops, decision 6 in `isa.md`);
+FIFO depth 2 (−1 110 cells) and dropping the per-engine CRC (−1 202) were rejected as not worth
+the loss; full design now 23 953 Yosys cells / 2 697 flops. Most remaining routing time comes
+from the shared flop instruction memory and ~15 000 buffer/delay cells, so overnight builds
+are accepted.
 
 ### Gate-level simulation (2026-12-02)
 

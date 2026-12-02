@@ -124,7 +124,6 @@ class Engine:
         self.z = self.to = 0
         self.acc = 0
         self.dly = 0
-        self.exec_word = None
         self.wait_ticks = 0
         self.waiting = False
         self.crc = 0
@@ -145,7 +144,7 @@ class Engine:
 
     def restart(self, start_pc=0, pins=None):
         """Host restart: control state only (matches pe_engine `restart`)."""
-        self.pc, self.dly, self.acc, self.exec_word, self.waiting = start_pc, 0, 0, None, False
+        self.pc, self.dly, self.acc, self.waiting = start_pc, 0, 0, False
         if pins is not None:
             self.prev_pins = pins
 
@@ -293,7 +292,7 @@ class Engine:
             self.prev_pins = pins
             return
 
-        word = self.exec_word if self.exec_word is not None else self.imem[self.pc]
+        word = self.imem[self.pc]
         op = (word >> 20) & 0xF
         if tick or (op == 1 and self.waiting):   # isa.md 11.3: stalled WAITs poll every cycle
             self._evaluate(word, op, tick, pins, time)
@@ -305,9 +304,8 @@ class Engine:
         o = word & 0x3FFF
         delay_bits = 6 - c.side_count
         delay = ds & ((1 << delay_bits) - 1)
-        from_exec = self.exec_word is not None
 
-        done, jump_to, new_exec = True, None, None
+        done, jump_to = True, None
 
         if op == 0:  # JMP
             cond, arg, addr = o >> 10, (o >> 6) & 15, o & 31
@@ -396,8 +394,7 @@ class Engine:
                     jump_to = data & 31
                 elif dst == 6:
                     self.isr, self.isr_count = data, n
-                elif dst == 7:
-                    new_exec = data & 0xFFFFFF
+                # dst 7: reserved (was EXEC, removed: isa.md decision 6) -> NULL
 
         elif op == 4:  # PUSH / PULL
             pull, ifc, block = (o >> 13) & 1, (o >> 12) & 1, (o >> 11) & 1
@@ -437,8 +434,7 @@ class Engine:
                 self.y = v
             elif dst == 3:
                 self._write_dirs(c.out_base, c.out_count, v)
-            elif dst == 4:
-                new_exec = v & 0xFFFFFF
+            # dst 4: reserved (was EXEC, removed: isa.md decision 6)
             elif dst == 5:
                 jump_to = v & 31
             elif dst == 6:
@@ -505,10 +501,9 @@ class Engine:
             self.hook(self, word, done, tick, locals())
         if not done:
             return
-        self.exec_word = new_exec
         if jump_to is not None:
             self.pc = jump_to
-        elif not from_exec:
+        else:
             self.pc = c.wrap_bottom if self.pc == c.wrap_top else (self.pc + 1) % IMEM_WORDS
         self.dly = delay
 

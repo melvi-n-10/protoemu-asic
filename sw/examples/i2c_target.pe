@@ -1,0 +1,61 @@
+; I2C target (peripheral), simplified, 32 of 32 words.
+; Answers address ADDR only (no ACK for others). Writes: every data byte the controller
+; writes is pushed to the RX FIFO ([7:0]). Reads: bytes come from the TX FIFO, preloaded by
+; the host with i2c_target_read_words() (sw/pe_host.py). Limitation: no repeated START
+; (use STOP + START between a write and a read).
+;
+; Pins: P0 = SDA (open-drain), P1 = SCL (input only, no stretching by the target).
+; Config: in_base = 0 (bit 0 SDA, bit 1 SCL), jmp_pin = 1 (SCL), out_base = set_base = 0,
+;         out_count = set_count = 1, OSR and ISR shift LEFT, no autopush/autopull,
+;         clkdiv = 1, TIMEOUT = a bit more than the longest SCL high time, in clocks
+;         (e.g. 250 for 100 kHz at 40 MHz). A STOP leaves SCL high, so the timeout ends
+;         the transfer.
+;
+; Each data frame is 9 SCL clocks, driven MSB first from OSR and sampled into ISR:
+;   write: [our ACK of the previous byte][8 data bits released]  (OSR = 0x7F800000)
+;   read:  [ACK slot][8 data bits]  (first frame: 0 = ACK of the address; later frames: 1 =
+;          release while the controller ACKs the previous byte)
+.define ADDR 0x50
+.program i2c_target
+    set pindirs, 1              ; SDA open-drain driver enabled (only ever pulls low)
+.wrap_target
+idle:
+    set pins, 1                 ; release SDA
+    wait 1 pattern 0b11, 0b11   ; bus looks idle
+    wait 0 pattern 0b11, 0b11   ; something changed ...
+    jmp !pin, idle              ; ... SCL went low: a data clock (even if SDA changed in the
+                                ;     same instant, hold time 0), not a START
+    wait 0 pin 1                ; START: wait for SCL low
+    mov isr, null
+    mov osr, ~null              ; address phase: SDA released for all 8 bits
+    set x, 7
+    set y, adr
+    jmp bit
+adr:
+    mov x, isr                  ; {address, R/W}
+    cmpeq x, ADDR * 2
+    jmp z, wloop
+    cmpeq x, ADDR * 2 + 1
+    jmp !z, idle                ; someone else's address: stay off the bus (NACK)
+rloop:
+    pull noblock                ; host-prepared read frame; if empty OSR = X = ~0 (release)
+    set y, rloop
+    jmp frame
+wdone:
+    push noblock                ; byte written by the controller -> RX FIFO
+wloop:
+    set x, 255
+    add x, 255                  ; 0x1FE
+    mov osr, ::x                ; bit-reversed: 0x7F800000 = ACK, then release 8 bits
+    set y, wdone
+frame:
+    set x, 8                    ; 9 bits
+bit:
+    out pins, 1                 ; drive (or release) SDA while SCL is low
+    wait 1 pin 1                ; SCL high
+    in pins, 1                  ; sample SDA
+    wait 0 pin 1 timeout        ; SCL low again, or timeout: STOP (SCL stays high)
+    jmp to, idle
+    jmp x--, bit
+    mov pc, y                   ; "return" to adr / rloop / wdone
+.wrap
