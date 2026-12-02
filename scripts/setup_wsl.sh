@@ -4,7 +4,13 @@
 set -euo pipefail
 
 sudo apt-get update
-sudo apt-get install -y git make python3-venv python3-pip iverilog gtkwave
+sudo apt-get install -y git make python3-venv python3-pip gtkwave wget
+# Icarus Verilog 13 (the build Tiny Tapeout's CI uses). Icarus 12 from Ubuntu cannot simulate
+# the IHP cell models: their flip-flops use timing-check delayed signals, so every flop stays X.
+if ! iverilog -V 2>/dev/null | grep -q "version 13"; then
+  wget -q -O /tmp/iverilog13.deb https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+  sudo apt-get install -y /tmp/iverilog13.deb
+fi
 
 # Python env for cocotb tests (kept outside the Windows drive for speed)
 # cocotb 2.0.1 supports Python <= 3.13; uv provides Python 3.11 (same as GitHub CI)

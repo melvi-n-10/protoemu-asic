@@ -158,3 +158,31 @@ fetched instruction and an EXEC-injected one: its fanout tree of weak buffers al
 margin on the same netlist, and fewer timing-repair buffers (less routing). Candidates if
 more speed or shorter routing time is wanted: register the EXEC select (or drop EXEC),
 pipeline instruction fetch, and the M6 area items above.
+
+### 40 MHz layout (2026-12-02): signs off
+
+Local build with `CLOCK_PERIOD = 25`, `PL_TARGET_DENSITY_PCT = 45` (LibreLane 3.1.0.dev4):
+
+| Check | Result |
+|---|---|
+| Setup worst slack (slow 1.08 V 125 °C) | ≈ +3 ns, 0 violations in all corners |
+| Hold | 0 violations in all corners |
+| Detailed routing | 0 violations (21 optimization rounds) |
+| Magic DRC / LVS / antenna | passed / passed / passed |
+| Max slew, max cap | warnings in some nets (non-fatal); to be reduced |
+| Global-routing overflow | 1 166 (Metal3 hotspots), same as the 50 MHz layout |
+| Cells | 2 747 flops, 19 852 combinational, 7 982 buffers, 4 659 timing-repair buffers |
+| Runtime | **950 min** (detailed routing ≈ 14 h on 12 threads) |
+
+The runtime rules out GitHub's 6-hour job limit, so the submission will use Tiny Tapeout's
+custom-GDS route (hardened locally), as the competition FAQ allows. Reducing the wire-heavy
+logic (EXEC select, instruction-memory read ports, FIFO depth, per-engine CRC) is planned to
+cut routing time before the final build.
+
+### Gate-level simulation (2026-12-02)
+
+All 12 system tests pass on the routed 40 MHz netlist (`runs/wokwi/final/nl/*.nl.v`) with
+the IHP SG13CMOS5L cell models. This requires **Icarus Verilog 13**, as Tiny Tapeout's
+`gl_test` CI job uses: under Icarus 12 the IHP flip-flop models (which use `$setuphold`/
+`$recrem` delayed signals) output X forever, so every test fails at the first read. Isolated
+to a one-flip-flop testbench before switching versions. `scripts/gl_test_local.sh` repeats the run.

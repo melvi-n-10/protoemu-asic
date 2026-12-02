@@ -43,3 +43,5 @@ harden_summary.txt
 gds_log*.txt
 harden_partial.log
 sta_postpnr/
+gl/
+gl_test.log

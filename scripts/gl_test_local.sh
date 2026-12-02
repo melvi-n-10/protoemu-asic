@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Gate-level test of the locally hardened netlist (after scripts/harden_local.sh).
+# Runs test/test.py on runs/wokwi/final/nl/*.nl.v with the IHP cell models, like Tiny
+# Tapeout's gl_test CI job. Needs Icarus Verilog 13 (scripts/setup_wsl.sh installs it).
+set -euo pipefail
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$HOME/pe_harden"
+iverilog -V 2>/dev/null | grep -q "version 13" || { echo "need Icarus Verilog 13: bash scripts/setup_wsl.sh"; exit 1; }
+source "$HOME/venvs/tt/bin/activate"
+export PDK=ihp-sg13cmos5l
+export PDK_ROOT="$(ls -d "$HOME"/ttsetup/pdk/ciel/ihp-sg13/versions/* | head -1)"
+cd "$WORK/test"
+cp "$WORK/runs/wokwi/final/nl/tt_um_melvi_n_10_protoemu.nl.v" gate_level_netlist.v
+rm -rf sim_build results.xml
+make -B GATES=yes 2>&1 | tee gl_test.log | grep -E "\*\* test\.|TESTS="
+cp gl_test.log "$SRC/"
+python -m cocotb_tools.check_results results.xml
