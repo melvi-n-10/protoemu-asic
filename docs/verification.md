@@ -1,0 +1,187 @@
+# Verification report
+
+How ProtoEmu was verified, what was found, and what is still open. Every number here comes
+from a run that can be repeated with the commands in §10.
+
+## 1. Strategy
+
+Five layers. Each one checks the layer above against something written separately from it.
+
+| Layer | Checked against | Where |
+|---|---|---|
+| ISA specification (`docs/isa.md`, §11 cycle semantics) | Hand-computed encodings and standard protocol references | `sw/test_asm.py`, `model/test_model.py` |
+| Cycle-accurate Python model (`model/pe_model.py`) | Independent protocol encoders/decoders and published CRC check values | `model/test_model.py` |
+| Engine RTL (`src/pe_engine.v`) | The model, **every clock cycle**, on random programs | `test/engine/test_engine_diff.py` |
+| Whole chip RTL (`src/project.v` and below) | Independent protocol models, through the real pins and host SPI link only | `test/test.py` |
+| Routed netlist | The same chip tests, with IHP cell models | `scripts/gl_test_local.sh` |
+
+The rule throughout: a test's expected values never come from the code under test. Protocol
+models in `test/test.py` are written from the protocol specifications and datasheets, not
+from the firmware, and no test reads internal chip signals.
+
+## 2. Specification and assembler
+
+* `sw/test_asm.py` (27 tests): 17 encodings computed by hand from `isa.md`, a round trip of
+  every example program and 2 000 random instructions through assembler and disassembler,
+  and error cases (bad operands, out-of-range fields, unknown labels).
+* The reserved encodings left by removing EXEC (OUT destination 7, MOV destination 4) have
+  a model test showing they behave as no-ops.
+
+## 3. Reference model
+
+`model/test_model.py` checks the model before anything is compared against it:
+
+* **Protocols:** UART encoder and decoder (with framing-error event), SPI mode 0 loopback,
+  an I2C bus generator counted by the monitor program, USB NRZI encoding against a separate
+  line encoder, USB NRZI decode plus destuffing, the stuffing condition used by firmware,
+  and differential output (`out_diff`).
+* **CRC unit:** published check values for CRC-5/USB, CRC-16/USB, CRC-32, CRC-15/CAN and
+  CRC-8/MAXIM.
+* **Timing rules from §11:** fractional clock divider rate, divider below 1, delay counting,
+  constant latency with `wait sync`, latency variation without it, a one-cycle pulse caught
+  between ticks, an already-true WAIT costing exactly one tick at any divider, edge WAITs
+  needing a real edge, timeouts, events between engines, side-set while stalled.
+
+## 4. Engine RTL vs model (differential test)
+
+`test/engine/test_engine_diff.py` runs `pe_engine.v` and the model side by side and compares
+the full architectural state after **every** rising clock edge: PC, X, Y, ISR, OSR and their
+bit counts, Z and timeout flags, accumulator, delay counter, CRC register and enable, stuffing
+run counter and last bit, NRZI levels, pin output values and enables, WAIT state, FIFO
+levels, event flags and IRQ. The first difference fails the trial and prints the
+disassembled program, the configuration and the cycle.
+
+**Stimulus per trial:** a random configuration of every engine register field, a random
+program (mostly well-formed instructions, idiomatic snippets such as compare-and-branch
+loops, plus fully random 24-bit words), random pin activity and random host FIFO traffic.
+
+**Functional coverage:** 69 points must each be hit at least once in a full run or the test
+fails. They are: all 10 opcodes completing; WAIT, IN, OUT and PUSH/PULL stalling; all 16 JMP
+conditions taken and the 15 conditional ones not taken; all 5 WAIT sources satisfied; WAIT
+timeout, sync and completion between ticks; pin input, NRZI input, destuff drop, autopush,
+NRZI output, side-set; PUSH/PULL done and stalled; all 4 ALU operations. Coverage is
+collected from the model, which runs in lockstep, so it measures what the RTL was actually
+compared on.
+
+**Results:**
+
+| When | Run | Mismatches | Coverage |
+|---|---|---|---|
+| M3, first RTL | 8 seeds × 300 trials × 600 cycles = 1.44 M compared cycles | 0 | 69/69 |
+| After the WAIT tick rule fix (11.3) | 2 × 300 trials | 0 | 69/69 |
+| After host restart support | 300 trials | 0 | 69/69 |
+| After EXEC removal | 3 × 300 trials | 0 | 69/69 |
+| After `out_diff` and STATUS ISR count (current RTL) | 3 × 300 trials | 0 | 69/69 |
+
+Reaching full coverage needed stimulus fixes (event indices, stuffing lengths, the idiomatic
+snippets, per-trial FIFO traffic); each hole was found by the coverage check, not by luck.
+
+## 5. Is the testing strong enough? (planted bugs)
+
+A test that passes proves little unless it would fail on a wrong design. Bugs were planted
+deliberately, one at a time, and the test run on each:
+
+| Planted bug | Caught by |
+|---|---|
+| UART TX: wrong bit order | 2 tests (M1) |
+| UART TX: divisor off by one | 1 test (M1) |
+| CRC shift direction | engine differential test |
+| `wait sync` reload value | engine differential test |
+| Autopush threshold off by one | engine differential test |
+| Destuff comparison | engine differential test |
+| A JMP condition | engine differential test, on its first use |
+| Pin owner multiplexer | chip tests |
+| Lossy RX pop in the host interface | chip tests |
+| Two pins swapped in the crossbar | chip tests |
+| Open-drain pin driving high | chip tests |
+
+All 11 were caught. Separately, these **negative checks** confirm the protocol models reject
+wrong waveforms instead of accepting anything:
+
+* SPI: the mode-0 program checked against the mode-1 device model fails.
+* USB: receiving with destuffing turned off fails; a sender 0.6 % off rate fails (±0.5 %
+  passes, which is the measured tolerance of `usb_ls_rx.pe`).
+* WS2812: a 20 % slow divider fails the datasheet period window.
+* PS/2: a frame with a wrong parity bit is rejected by the host-side decoder.
+
+## 6. Chip-level tests (22, at 40 MHz)
+
+All through the pins and the SPI host link, against models written independently from the
+firmware.
+
+| Area | Test | Independent model / check |
+|---|---|---|
+| Basics | reset state; host ID and register access; restart and debug PC; lossless RX pop | ID constant, register read-back |
+| UART | TX at 115200 (fractional divider); TX and RX on both engines at once, sender 2 % slow | mid-bit sampling receiver, UART transmitter |
+| SPI | controller loopback; controller modes 0–3; target mode 0 (3 bytes each way) | SPI device model per mode, SPI controller model |
+| Open drain | pin only pulls low, released line reads high | pull-up line model |
+| I2C | monitor: START/STOP events and IRQ pin | bus generator |
+| I2C | controller: 400 kHz write then read with repeated START and clock stretching; wrong address is NACKed; 100 kHz SCL period | EEPROM-like target with stretching |
+| I2C | target: write and read, foreign address ignored | open-drain controller model |
+| USB low speed | TX line coding (SYNC, NRZI, stuffing, EOP); RX decodes an independent encoder; loopback across both engines | USB line encoder/decoder, CRC5/CRC16 with known values |
+| WS2812 | 3 LEDs' colours decoded, every bit inside datasheet windows | waveform checker |
+| JTAG | IDCODE after reset, BYPASS, IR capture pattern | 16-state IEEE 1149.1 TAP model |
+| PS/2 | make/break codes for one key, bad-parity frame rejected | keyboard model at 12.5 kHz |
+
+## 7. Bugs found by verification
+
+Every one was found by a test, not by inspection, and fixed in spec, model and RTL together
+where it applied.
+
+| Found by | Problem | Fix |
+|---|---|---|
+| Model UART test | Synchronizers reset to 0, but an idle UART line is 1: a false start bit at boot | Firmware waits for idle; documented |
+| Model test | Reset produced a spurious edge for edge-WAITs | Documented reset behaviour; firmware adjusted |
+| I2C target model | I2C controller enabled outputs before releasing the lines: spurious STOP at boot | Initialisation order in firmware |
+| 100 kHz I2C timing test | An already-true WAIT cost 0 or 1 ticks depending on the divider | Spec rule 11.3 changed; model and RTL updated; new model test |
+| Writing the host interface | Popping the RX FIFO lost a word if the SPI read was aborted | Peek-then-pop host protocol |
+| I2C controller model (zero hold time) | Target firmware judged START by SDA, giving false STARTs | START now judged by SCL |
+| USB tests | NRZI reference level at SYNC; RX FIFO overflow on maximum-length packets; off-centre sampling | SYNC-relative NRZI; drop SYNC from the FIFO; `SYNC_LOAD` sample point |
+| Physical design | Pad cells used as buffers by synthesis | `EXTRA_EXCLUDED_CELLS` (see `architecture.md` §8) |
+
+Test-bench bugs were also found and fixed (SPI mode-2 clock not idle before the device model
+attached; a float conversion in a SYNC_LOAD helper; an EOP check measured from mid-bit; a
+period filter at 100 kHz). They are listed so a passing result is not mistaken for proof that
+the test bench was right first time.
+
+## 8. Gate-level simulation
+
+The chip tests run on the routed netlist with IHP SG13CMOS5L cell models. This needs Icarus
+Verilog 13: under Icarus 12 the IHP flip-flop models output X forever (isolated with a
+one-flip-flop testbench).
+
+| Layout | Tests | Result |
+|---|---|---|
+| 40 MHz, with EXEC (2026-12-02) | 12 | 12/12 pass |
+| Current RTL, EXEC removed, USB coder (2026-12-03) | 22 | 22/22 pass |
+
+## 9. Physical sign-off
+
+Current layout (2026-12-03, current RTL, 40 MHz), from LibreLane's own checkers: routing DRC,
+Magic DRC and LVS clean; 0 antenna violations; setup slack +2.18 ns at the slow corner
+(1.08 V, 125 °C); hold slack +0.12 ns at the fast corner (1.32 V, −40 °C); no pad cells in
+the netlist. LibreLane also warned about max-slew and max-capacitance limits in all three
+corners; these are warnings rather than sign-off failures and are listed as open in §10.
+Details in `architecture.md` §8.
+
+## 10. Limitations and open items
+
+* **No silicon or FPGA testing.** Everything is simulation; there was no FPGA board.
+* **No formal proofs yet.** Equivalence of RTL and model rests on random differential testing
+  with coverage, which can miss a corner the generator never reaches.
+* **Electrical behaviour is not modelled.** USB tests check logic levels and timing only, not
+  drive strength, edge rates or the 1.5 kΩ pull-up; I2C uses an ideal pull-up.
+* **External timing** uses LibreLane's generic I/O constraints (5 ns input and output delay).
+* **Host SPI clock** is specified as at most clk/10 and tested at that ratio, not beyond.
+* **Max slew / max capacitance warnings** from the sign-off STA are not yet analysed.
+* **SWD** is not implemented; it waits for a check against the ARM specification.
+
+## 11. Reproducing
+
+```bash
+python -m pytest -q model sw                     # model + assembler tests
+cd test/engine && TRIALS=300 python -m pytest -q  # engine vs model, coverage enforced
+cd test && make -B                                # 22 chip tests (RTL)
+bash scripts/harden_local.sh                      # layout (local Docker, ~16 h)
+bash scripts/gl_test_local.sh                     # chip tests on the routed netlist
+```

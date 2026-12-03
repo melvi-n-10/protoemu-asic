@@ -200,3 +200,13 @@ from 132k to 475k µm², about 24 pads, one per output pin). Global placement ig
 cells, so the router found them unplaced. The earlier signed-off netlist contains none.
 Fix: `"EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"]` in `src/config.json`, which LibreLane turns
 into Yosys `-dont_use` patterns. Check after synthesis: `grep -c IOPad` on the netlist must be 0.
+
+### Current layout (2026-12-03): signs off
+
+With the pad cells excluded, the rebuild of the current RTL (EXEC removed, `out_diff`, ISR count
+in STATUS) finished in 1104 min with exit 0. Routing DRC, Magic DRC and LVS clean; 0 antenna
+violations; worst setup slack +2.18 ns (slow corner), worst hold slack +0.12 ns (fast corner);
+35 495 standard cells including 2 697 flip-flops, 40.0 % utilization; 0 pad cells. Global
+routing ended with 9 769 overflow (mostly Metal3) but detailed routing converged to 0
+violations. Sign-off STA warned of max-slew and max-capacitance violations in all three
+corners (not yet analysed). All 22 chip tests pass on the routed netlist with Icarus 13.
