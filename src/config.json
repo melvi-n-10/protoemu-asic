@@ -29,6 +29,12 @@
   "//": "live inside a tile: global placement failed with GRT-0010. Ban them from synthesis/PnR.",
   "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*"],
 
+  "//": "ProtoEmu: the 2026-12-03 layout had 272 max-slew / 104 max-cap warnings (slow corner).",
+  "//": "They were weak cells (buf_1, a22oi_1) with fanout 1-8 driving long wires (up to 0.61 pF,",
+  "//": "limit 0.30 pF; slews up to 6 ns, limit 2.5 ns). LibreLane's default 0 disables wire-length",
+  "//": "repair; 500 um lets the post-placement resizer put repeaters on long nets.",
+  "DESIGN_REPAIR_MAX_WIRE_LENGTH": 500,
+
   "//": "Hold slack margin - Increase them in case you are getting hold violations.",
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.1,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,

@@ -210,3 +210,29 @@ violations; worst setup slack +2.18 ns (slow corner), worst hold slack +0.12 ns 
 routing ended with 9 769 overflow (mostly Metal3) but detailed routing converged to 0
 violations. Sign-off STA warned of max-slew and max-capacitance violations in all three
 corners (not yet analysed). All 22 chip tests pass on the routed netlist with Icarus 13.
+
+**Slew and capacitance warnings, analysed.** Joining the slow-corner `checks.rpt` with the SDF
+(cell type and connections per instance): the 104 max-cap violators are mostly `buf_1` (72)
+and `a22oi_1` (15) cells with a fanout of only 1–8, driving up to 0.61 pF against a 0.30 pF
+limit. The worst slews (up to 6.0 ns against 2.5 ns) are `a22oi_1` outputs driving a single
+buffer. Low fanout with high capacitance means long wires, not overloaded nets: LibreLane's
+default `DESIGN_REPAIR_MAX_WIRE_LENGTH = 0` disables the resizer's long-wire repeater insertion.
+Setting it to 500 µm is the fix being tried in the next build.
+
+### Layout with long-wire repair (2026-12-05): the submission candidate
+
+Rebuilt with `DESIGN_REPAIR_MAX_WIRE_LENGTH = 500` µm. Exit 0; routing DRC, Magic DRC and LVS
+clean; 0 antenna violations. Compared with the 2026-12-03 layout:
+
+| | 2026-12-03 | 2026-12-05 |
+|---|---|---|
+| Max-slew warnings (worst corner) | 272 | 39 |
+| Max-cap warnings (worst corner) | 104 | 8 |
+| Setup slack, slow corner | +2.18 ns | +4.62 ns |
+| Hold slack, fast corner | +0.12 ns | +0.12 ns |
+| Standard cells / utilization | 35 495 / 40.0 % | 36 541 / 41.2 % |
+| Detailed routing runtime | ~13 h | 2 h 51 min |
+
+Repeaters on long wires cost about 1 000 cells and made routing much easier. All 22 chip tests
+pass on the routed netlist. The remaining 39 slew and 8 capacitance warnings are not yet
+analysed. (The total wall-clock time, 2 938 min, includes the laptop sleeping during Magic DRC.)

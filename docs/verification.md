@@ -154,15 +154,15 @@ one-flip-flop testbench).
 |---|---|---|
 | 40 MHz, with EXEC (2026-12-02) | 12 | 12/12 pass |
 | Current RTL, EXEC removed, USB coder (2026-12-03) | 22 | 22/22 pass |
+| Same RTL, long-wire repair (2026-12-05, submission candidate) | 22 | 22/22 pass |
 
 ## 9. Physical sign-off
 
-Current layout (2026-12-03, current RTL, 40 MHz), from LibreLane's own checkers: routing DRC,
-Magic DRC and LVS clean; 0 antenna violations; setup slack +2.18 ns at the slow corner
-(1.08 V, 125 °C); hold slack +0.12 ns at the fast corner (1.32 V, −40 °C); no pad cells in
-the netlist. LibreLane also warned about max-slew and max-capacitance limits in all three
-corners; these are warnings rather than sign-off failures and are listed as open in §10.
-Details in `architecture.md` §8.
+Submission candidate (2026-12-05, current RTL, 40 MHz), from LibreLane's own checkers: routing
+DRC, Magic DRC and LVS clean; 0 antenna violations; setup slack +4.62 ns at the slow corner
+(1.08 V, 125 °C); hold slack +0.12 ns at the fast corner (1.32 V, −40 °C); no pad cells.
+Max-slew and max-capacitance warnings fell from 272 and 104 to 39 and 8 after enabling
+long-wire repeater insertion. Details in `architecture.md` §8.
 
 ## 10. Limitations and open items
 
@@ -173,7 +173,8 @@ Details in `architecture.md` §8.
   drive strength, edge rates or the 1.5 kΩ pull-up; I2C uses an ideal pull-up.
 * **External timing** uses LibreLane's generic I/O constraints (5 ns input and output delay).
 * **Host SPI clock** is specified as at most clk/10 and tested at that ratio, not beyond.
-* **Max slew / max capacitance warnings** from the sign-off STA are not yet analysed.
+* **Max slew / max capacitance warnings:** 39 and 8 remain after long-wire repair (from 272
+  and 104); the remaining ones are not yet analysed.
 * **SWD** is not implemented; it waits for a check against the ARM specification.
 
 ## 11. Reproducing
