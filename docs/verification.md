@@ -94,8 +94,10 @@ deliberately, one at a time, and the test run on each:
 | Lossy RX pop in the host interface | chip tests |
 | Two pins swapped in the crossbar | chip tests |
 | Open-drain pin driving high | chip tests |
+| Board demo: SPI link bits sent LSB first | demo test (chip ID reads back 0) |
+| Board demo: UART receiver on the wrong pin | demo test (nothing received) |
 
-All 11 were caught. Separately, these **negative checks** confirm the protocol models reject
+All 13 were caught. Separately, these **negative checks** confirm the protocol models reject
 wrong waveforms instead of accepting anything:
 
 * SPI: the mode-0 program checked against the mode-1 device model fails.
@@ -104,7 +106,7 @@ wrong waveforms instead of accepting anything:
 * WS2812: a 20 % slow divider fails the datasheet period window.
 * PS/2: a frame with a wrong parity bit is rejected by the host-side decoder.
 
-## 6. Chip-level tests (22, at 40 MHz)
+## 6. Chip-level tests (24, at 40 MHz)
 
 All through the pins and the SPI host link, against models written independently from the
 firmware.
@@ -122,6 +124,7 @@ firmware.
 | WS2812 | 3 LEDs' colours decoded, every bit inside datasheet windows | waveform checker |
 | JTAG | IDCODE after reset, BYPASS, IR capture pattern | 16-state IEEE 1149.1 TAP model |
 | PS/2 | make/break codes for one key, bad-parity frame rejected | keyboard model at 12.5 kHz |
+| Board demo | `demo/micropython/protoemu_demo.py` run unchanged: link check, UART loopback through a modelled bidirectional pad, I2C scan finds the one target | the demo's own bit-banged SPI, via cocotb `bridge`/`resume`; I2C target model |
 
 ## 7. Bugs found by verification
 
@@ -156,6 +159,9 @@ one-flip-flop testbench).
 | Current RTL, EXEC removed, USB coder (2026-12-03) | 22 | 22/22 pass |
 | Same RTL, long-wire repair (2026-12-05, submission candidate) | 22 | 22/22 pass |
 
+The two board-demo tests were added after the layout and run at RTL only; they use the
+same chip functions as the gate-level UART and I2C tests.
+
 ## 9. Physical sign-off
 
 Submission candidate (2026-12-05, current RTL, 40 MHz), from LibreLane's own checkers: routing
@@ -182,7 +188,7 @@ long-wire repeater insertion. Details in `architecture.md` §8.
 ```bash
 python -m pytest -q model sw                     # model + assembler tests
 cd test/engine && TRIALS=300 python -m pytest -q  # engine vs model, coverage enforced
-cd test && make -B                                # 22 chip tests (RTL)
+cd test && make -B                                # 24 chip tests (RTL)
 bash scripts/harden_local.sh                      # layout (local Docker, ~16 h)
 bash scripts/gl_test_local.sh                     # chip tests on the routed netlist
 ```

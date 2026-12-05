@@ -85,7 +85,11 @@ host.start(0, tx.origin)
 host.push(0, list(b"Hi!"))                      # appears on uo[0] at 115200 baud
 ```
 
-Connect `uo[0]` to the RX pin of a USB-UART adapter (3.3 V) to see the text. The other
+Connect `uo[0]` to the RX pin of a USB-UART adapter (3.3 V) to see the text.
+
+A ready-made demo needing no extra hardware is in `demo/micropython/` in the repository:
+it checks the link, sends UART out of `uio[0]` and back in through the same pad, and scans
+the I2C bus on `uio[0]`/`uio[1]`. The other
 examples follow the same pattern; the comment at the top of each `.pe` file gives its
 configuration, and `test/test.py` shows a working setup for every protocol.
 

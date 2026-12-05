@@ -79,6 +79,7 @@ host.push(0, [0x4A, 0x53])           # sends "JS" on pin P8 at 115200 baud
 | [`docs/architecture.md`](docs/architecture.md) | Block diagram, area budget, design decisions, physical design results |
 | [`docs/verification.md`](docs/verification.md) | How the chip was verified, bugs found, coverage, open items |
 | [`docs/info.md`](docs/info.md) | Tiny Tapeout datasheet page: pinout and how to use |
+| [`demo/micropython/`](demo/micropython) | Demo for the Tiny Tapeout demo board: link check, UART loopback, I2C scan |
 | [`docs/ai_usage.md`](docs/ai_usage.md) | How AI tools were used, step by step, and how each step was checked |
 
 ## Verification at a glance
@@ -86,9 +87,10 @@ host.push(0, [0x4A, 0x53])           # sends "JS" on pin P8 at 115200 baud
 * **Reference model:** a cycle-accurate Python model of the engine, itself checked against
   independent protocol encoders and published CRC check values.
 * **RTL vs model:** the engine RTL and the model compared on full state **every clock cycle**
-  on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 11 deliberately
+  on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 13 deliberately
   planted bugs were all caught.
-* **Chip tests:** 22 cocotb tests through the real pins and SPI link only.
+* **Chip tests:** 24 cocotb tests through the real pins and SPI link only, two of which run
+  the MicroPython board demo unchanged against the RTL.
 * **Gate level:** all 22 pass on the routed netlist with IHP cell models.
 
 Details, including every bug the tests found, are in [`docs/verification.md`](docs/verification.md).
@@ -100,6 +102,7 @@ src/           Verilog RTL (top: tt_um_melvi_n_10_protoemu in project.v) and Lib
 model/         Cycle-accurate Python reference model and its tests
 sw/            Assembler (pe_asm.py), host library (pe_host.py), example programs
 test/          Chip-level cocotb tests; test/engine/ has the RTL-vs-model differential test
+demo/          MicroPython demo for the Tiny Tapeout demo board
 scripts/       WSL setup, local layout build, gate-level test
 docs/          Specifications and reports
 ```
@@ -114,7 +117,7 @@ source ~/venvs/tt/bin/activate
 
 python -m pytest -q model sw                    # model + assembler tests
 (cd test/engine && TRIALS=300 python -m pytest -q)   # engine RTL vs model, coverage enforced
-(cd test && make -B)                            # 22 chip tests
+(cd test && make -B)                            # 24 chip tests
 python sw/pe_asm.py sw/examples/uart_tx.pe      # assemble a program to hex
 ```
 

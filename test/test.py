@@ -1059,3 +1059,81 @@ async def test_ps2_keyboard_receive(dut):
     st = await h.status()
     frames = [ps2_decode(w) for w in await h.pop(0, st["rx"][0])]
     assert frames == [(0x1C, True), (0xF0, True), (0x1C, True), (0x5A, False)], frames
+
+
+# ----------------------------------------------------------------------------
+# demo/micropython/protoemu_demo.py, run unchanged against the chip
+# ----------------------------------------------------------------------------
+# The demo's functions are ordinary blocking Python. cocotb's bridge() runs them in a thread
+# and resume() lets each pin access advance the simulation, so the demo's own bit-banged SPI
+# link (SpiLink) talks to the RTL exactly as it will talk to the chip on the demo board.
+from cocotb._bridge import bridge, resume  # noqa: E402
+
+sys.path.insert(0, os.path.join(HERE, "..", "demo", "micropython"))
+import protoemu_demo as demo  # noqa: E402
+
+PIN_CLOCKS = 10   # each pin access takes 250 ns: SCK high >= 5 clocks (the clk/10 limit);
+                  # MicroPython on the RP2350 is several times slower still
+
+
+async def _host_pin(board, bit, v):
+    if v is None:
+        r = (int(board.dut.uo_out.value) >> 7) & 1          # MISO
+    else:
+        board.host_bits = (board.host_bits & ~(1 << bit)) | (v << bit)
+        board._apply()
+        r = None
+    await ClockCycles(board.dut.clk, PIN_CLOCKS)
+    return r
+
+
+class SimPin:
+    """Stand-in for machine.Pin: pin() reads, pin(v) writes. bit: 2 = CS_N, 1 = SCK, 0 = MOSI;
+    None = MISO (uo[7])."""
+
+    def __init__(self, board, bit):
+        self.board, self.bit = board, bit
+        self._op = resume(_host_pin)
+
+    def __call__(self, v=None):
+        return self._op(self.board, self.bit, v)
+
+
+async def demo_host(board):
+    demo.MAX_POLLS = 200     # a poll takes ~50 us here; the board's default 2000 only shortens a failing run
+    link = await bridge(demo.SpiLink)(SimPin(board, 2), SimPin(board, 1), SimPin(board, 0),
+                                      SimPin(board, None))
+    return ProtoEmuHost(link.xfer)
+
+
+@cocotb.test()
+async def test_demo_script_link_and_uart_loopback(dut):
+    """Demo steps 1 and 2: chip ID and register read-back over the bit-banged link, then UART
+    at 115200 out of uio[0] and back in through the same pad (the bidirectional pad is
+    modelled: uio_in[0] follows the pin's own output while it is driven)."""
+    b = await boot(dut)
+
+    async def pad():
+        while True:
+            await FallingEdge(dut.clk)
+            v = b.out(0)
+            if (b.uio & 1) != v:
+                b.set_in(0, v)
+    cocotb.start_soon(pad())
+    host = await demo_host(b)
+    ident, ok = await bridge(demo.check_link)(host)
+    assert ident == ProtoEmuHost.ID and ok
+    msg = b"Hello from ProtoEmu!"
+    assert await bridge(demo.uart_loopback)(host, msg) == msg
+
+
+@cocotb.test()
+async def test_demo_script_i2c_scan(dut):
+    """Demo step 3: the I2C scan finds the one target on the bus (address 0x50) and nothing
+    else, through the demo's own transfer loop and bit-banged link."""
+    b = await boot(dut)
+    t = I2CTarget(b, addr=0x50)
+    cocotb.start_soon(t.run(dut))
+    host = await demo_host(b)
+    assert await bridge(demo.i2c_scan)(host, 0x4E, 0x52) == [0x50]
+    assert t.log == ["S", "P"] * 5
