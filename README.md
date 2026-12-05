@@ -1,65 +1,128 @@
+![](../../workflows/test/badge.svg) ![](../../workflows/docs/badge.svg)
+
 # ProtoEmu: a programmable protocol emulator ASIC
 
-Entry for the Jane Street Protocol Emulator ASIC competition (Tiny Tapeout, IHP 130 nm CMOS5L, 8x4 tiles).
-Firmware-programmable pin engines that bit-bang UART, SPI, I2C and protocols the chip was never designed for.
+ProtoEmu is a chip that speaks digital protocols **in software**. Two small programmable pin
+engines run firmware loaded at runtime, so the same silicon can be a UART, an SPI controller,
+an I2C target, a USB low-speed transceiver, or a protocol nobody had in mind when it was made.
 
-**Status:** M4: 2 programmable engines on the chip with an SPI host link; UART (TX and RX at once), SPI and I2C examples pass through the real top level. Docs: `docs/isa.md`, `docs/host_interface.md`, `docs/architecture.md`.
+Entry for the Jane Street Protocol Emulator ASIC competition, built on
+[Tiny Tapeout](https://tinytapeout.com) (IHP SG13CMOS5L 130 nm, 8×4 tiles, 40 MHz).
 
-## Quick start (WSL2)
+| | |
+|---|---|
+| Engines | 2, each with its own program counter, X/Y registers, 32-bit shift registers and 4-deep TX/RX FIFOs |
+| Program memory | 32 × 24-bit instructions, shared, loaded over SPI |
+| Pins | 15 GPIOs with per-pin owner select and open-drain mode |
+| Protocol helpers in hardware | Configurable CRC (1–32 bits), NRZI encode/decode, bit stuffing/destuffing, differential output |
+| Timing | Fractional clock divider per engine, WAIT with timeout, sync-to-edge sampling, global TIME counter |
+| Host link | SPI target (mode 0, up to clk/10) for loading, configuring and moving data |
+| Layout | Signs off at 40 MHz: DRC, LVS and antenna clean, setup slack +4.62 ns at the slow corner |
 
-```bash
-bash scripts/setup_wsl.sh          # one time
-source ~/venvs/tt/bin/activate
-cd test && make -B                 # RTL tests (cocotb + Icarus)
-cd .. && bash scripts/area.sh      # rough cell count (budget ~32K)
-python -m pytest -q sw model       # assembler + reference model tests
-(cd test/engine && python -m pytest -q -s test_runner.py)   # engine RTL vs model, every cycle
-python sw/pe_asm.py sw/examples/uart_tx.pe   # assemble a program
+## Protocols
+
+Every protocol below is a firmware program in [`sw/examples/`](sw/examples), and every one is
+tested on the whole chip through its pins against an independent model of the protocol.
+
+| Protocol | Programs | Tested |
+|---|---|---|
+| **UART** | `uart_tx.pe`, `uart_rx.pe` | 115200 baud TX; TX and RX on both engines at once with a 2 % slow sender |
+| **SPI** | `spi_mode0.pe` … `spi_mode3.pe`, `spi_target_mode0.pe` | Controller in all four modes, target mode 0 |
+| **I2C** | `i2c_controller.pe`, `i2c_target.pe`, `i2c_monitor.pe` | 400 kHz with clock stretching, repeated START, NACK, 100 kHz timing; target read/write; bus monitor with IRQ |
+| **USB low speed** | `usb_ls_tx.pe`, `usb_ls_rx.pe` | Packet level at 1.5 Mbit/s: SYNC, NRZI, bit stuffing, EOP, CRC5/CRC16; RX tolerates ±0.5 % rate error |
+| **WS2812 LEDs** | `ws2812.pe` (4 instructions) | Every bit inside the datasheet timing windows |
+| **JTAG** | `jtag.pe` (2 instructions) | IDCODE and BYPASS against an IEEE 1149.1 TAP model |
+| **PS/2 keyboard** | `ps2_host_rx.pe` | Make/break codes; bad-parity frames rejected |
+
+WS2812, JTAG and PS/2 were written after the RTL was finished, with no change to the chip:
+that is the point of the design.
+
+## Example
+
+A UART transmitter is 8 instructions ([`uart_tx.pe`](sw/examples/uart_tx.pe)):
+
+```asm
+.program uart_tx
+    set pindirs, 1        ; TX is an output
+    set pins, 1           ; line idles high
+.wrap_target
+    pull block            ; wait for a byte from the host
+    set x, 7
+    set pins, 0 [7]       ; start bit, 8 ticks
+bit:
+    out pins, 1 [6]       ; data bit
+    jmp x--, bit          ;   7 + 1 = 8 ticks per bit
+    set pins, 1 [7]       ; stop bit
+.wrap
 ```
 
-The full ASIC flow (synthesis, place and route, timing, precheck, gate-level test) runs on GitHub Actions on every push.
+Loading and running it from Python (or MicroPython on the demo board):
 
----
+```python
+from pe_asm import assemble
+from pe_host import ProtoEmuHost
 
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg) ![](../../workflows/fpga/badge.svg)
+prog = assemble(open("sw/examples/uart_tx.pe").read())
+host = ProtoEmuHost(xfer)            # xfer(bytes) -> bytes: one SPI transaction
+host.load(prog.words)
+host.configure(0, prog, clkdiv=40e6 / (8 * 115200), out_base=8, set_base=8)
+host.start(0)
+host.push(0, [0x4A, 0x53])           # sends "JS" on pin P8 at 115200 baud
+```
 
-# Tiny Tapeout Verilog Project Template
+## Documentation
 
-- [Read the documentation for project](docs/info.md)
+| Document | Contents |
+|---|---|
+| [`docs/isa.md`](docs/isa.md) | Instruction set: encodings, every instruction, and exact cycle-level semantics (§11) |
+| [`docs/host_interface.md`](docs/host_interface.md) | SPI command set, registers, FIFOs, IRQ |
+| [`docs/architecture.md`](docs/architecture.md) | Block diagram, area budget, design decisions, physical design results |
+| [`docs/verification.md`](docs/verification.md) | How the chip was verified, bugs found, coverage, open items |
+| [`docs/info.md`](docs/info.md) | Tiny Tapeout datasheet page: pinout and how to use |
+| [`docs/ai_usage.md`](docs/ai_usage.md) | How AI tools were used, step by step, and how each step was checked |
 
-## What is Tiny Tapeout?
+## Verification at a glance
 
-Tiny Tapeout is an educational project that aims to make it easier and cheaper than ever to get your digital and analog designs manufactured on a real chip.
+* **Reference model:** a cycle-accurate Python model of the engine, itself checked against
+  independent protocol encoders and published CRC check values.
+* **RTL vs model:** the engine RTL and the model compared on full state **every clock cycle**
+  on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 11 deliberately
+  planted bugs were all caught.
+* **Chip tests:** 22 cocotb tests through the real pins and SPI link only.
+* **Gate level:** all 22 pass on the routed netlist with IHP cell models.
 
-To learn more and get started, visit https://tinytapeout.com.
+Details, including every bug the tests found, are in [`docs/verification.md`](docs/verification.md).
 
-## Set up your Verilog project
+## Repository layout
 
-1. Add your Verilog files to the `src` folder.
-2. Edit the [info.yaml](info.yaml) and update information about your project, paying special attention to the `source_files` and `top_module` properties. If you are upgrading an existing Tiny Tapeout project, check out our [online info.yaml migration tool](https://tinytapeout.github.io/tt-yaml-upgrade-tool/).
-3. Edit [docs/info.md](docs/info.md) and add a description of your project.
-4. Adapt the testbench to your design. See [test/README.md](test/README.md) for more information.
+```
+src/           Verilog RTL (top: tt_um_melvi_n_10_protoemu in project.v) and LibreLane config
+model/         Cycle-accurate Python reference model and its tests
+sw/            Assembler (pe_asm.py), host library (pe_host.py), example programs
+test/          Chip-level cocotb tests; test/engine/ has the RTL-vs-model differential test
+scripts/       WSL setup, local layout build, gate-level test
+docs/          Specifications and reports
+```
 
-The GitHub action will automatically build the ASIC files using [LibreLane](https://www.zerotoasiccourse.com/terminology/librelane/).
+## Running it yourself
 
-## Enable GitHub actions to build the results page
+On Linux or WSL2:
 
-- [Enabling GitHub Pages](https://tinytapeout.com/faq/#my-github-action-is-failing-on-the-pages-part)
+```bash
+bash scripts/setup_wsl.sh                       # one time: Icarus 13, Python venv, cocotb
+source ~/venvs/tt/bin/activate
 
-## Resources
+python -m pytest -q model sw                    # model + assembler tests
+(cd test/engine && TRIALS=300 python -m pytest -q)   # engine RTL vs model, coverage enforced
+(cd test && make -B)                            # 22 chip tests
+python sw/pe_asm.py sw/examples/uart_tx.pe      # assemble a program to hex
+```
 
-- [FAQ](https://tinytapeout.com/faq/)
-- [Digital design lessons](https://tinytapeout.com/digital_design/)
-- [Learn how semiconductors work](https://tinytapeout.com/siliwiz/)
-- [Join the community](https://tinytapeout.com/discord)
-- [Build your design locally](https://www.tinytapeout.com/guides/local-hardening/)
+The layout takes about 18 hours, longer than GitHub Actions allows, so it is built locally
+in Docker: `bash scripts/harden_local.sh`, then `bash scripts/gl_test_local.sh` for the
+gate-level tests.
 
-## What next?
+## License
 
-- [Submit your design to the next shuttle](https://app.tinytapeout.com/).
-- Edit [this README](README.md) and explain your design, how it works, and how to test it.
-- Share your project on your social network of choice:
-  - LinkedIn [#tinytapeout](https://www.linkedin.com/search/results/content/?keywords=%23tinytapeout) [@TinyTapeout](https://www.linkedin.com/company/100708654/)
-  - Mastodon [#tinytapeout](https://chaos.social/tags/tinytapeout) [@matthewvenn](https://chaos.social/@matthewvenn)
-  - X (formerly Twitter) [#tinytapeout](https://twitter.com/hashtag/tinytapeout) [@tinytapeout](https://twitter.com/tinytapeout)
-  - Bluesky [@tinytapeout.com](https://bsky.app/profile/tinytapeout.com)
+Apache-2.0. Built with the [Tiny Tapeout](https://tinytapeout.com) template and the
+open-source LibreLane, Yosys, OpenROAD, Magic, Netgen, Icarus Verilog and cocotb tools.
