@@ -1,7 +1,46 @@
-# AI usage log
+# AI usage
 
-The competition asks entrants to describe how AI tools were used. Every meaningful
-AI-assisted step is logged here with what was generated and how it was checked.
+The competition asks entrants to describe how AI tools were used. This page has a summary,
+then a log of every meaningful AI-assisted step with what was generated and how it was checked.
+
+## Summary
+
+**Tools.** Claude (Anthropic), used through the Claude app with access to the project folder,
+and Claude Code in a terminal on my laptop.
+
+**What the AI did.** Claude wrote most of the project's content: the Verilog RTL, the
+cycle-accurate Python model, the assembler and host library, the example programs, the cocotb
+tests and test models, the build scripts and the documentation. It also analysed tool output
+when something went wrong (the GitHub build timeout, the slow-corner timing path, the gate-level
+X problem, pad cells in synthesis, the slew and capacitance warnings) and proposed the fixes.
+
+**What I did.**
+* **Set the direction and made the design decisions.** Chose the competition, the 8×4 tile
+  size and the scope. When the area results came in I chose between the options Claude laid
+  out: 2 engines instead of 4, a 24-bit instruction set, the "small safe cuts" (removing EXEC
+  while keeping FIFO depth and the CRC unit), a simplified I2C target that fits in 32
+  instructions, and USB low speed then CAN as the stretch goals, dropping 10 Mbit Ethernet.
+* **Built and ran the toolchain.** Set up WSL2, Ubuntu, Docker, Icarus 13 and the Python
+  environments, fixed the environment problems along the way (WSL1 to WSL2, Python versions,
+  memory limits), and ran the multi-hour LibreLane layout builds and gate-level tests on my
+  laptop, since the design is too large for GitHub's 6-hour limit.
+* **Ran the project.** Managed the repository and every commit, relayed build and test results
+  back for analysis, and reviewed the changes before committing them.
+
+**How the AI's work was checked.** Nothing was accepted on the AI's word. Every part was
+tested against something written independently of it:
+* the RTL against the reference model, compared every clock cycle on random programs, with
+  enforced functional coverage;
+* every protocol through the chip's pins against separate protocol models, plus negative
+  checks showing those models reject wrong waveforms;
+* the tests themselves by planting bugs deliberately (13, all caught);
+* the routed layout by gate-level simulation and LibreLane's sign-off checks (DRC, LVS,
+  antenna, timing).
+
+The tests found real mistakes in AI-written code and specifications, listed in
+`docs/verification.md` §7, which is why this checking mattered.
+
+## Log
 
 | Date | Tool | What was generated | How it was verified |
 |---|---|---|---|
