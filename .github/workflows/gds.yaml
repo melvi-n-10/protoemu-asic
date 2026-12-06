@@ -1,6 +1,12 @@
 name: gds
 
+# ProtoEmu is hardened locally (scripts/harden_local.sh): the flow takes about 18 h, longer
+# than GitHub Actions' 6 h limit. scripts/stage_submission.sh copies the signed-off GDS, LEF
+# and gate-level netlist into gds/, lef/ and netlist/; this workflow packages them with
+# Tiny Tapeout's custom GDS action, then runs the precheck and the gate-level test on them.
+
 on:
+  push:
   workflow_dispatch:
 
 jobs:
@@ -12,10 +18,14 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Build GDS
-        uses: TinyTapeout/tt-gds-action@ttihp27a
+      - name: Create and publish the GDS artifact
+        uses: TinyTapeout/tt-gds-action/custom_gds@ttihp27a
         with:
-          pdk: ihp-sg13cmos5l # or ihp-sg13g2
+          top_module: tt_um_melvi_n_10_protoemu
+          gds_path: gds/tt_um_melvi_n_10_protoemu.gds
+          lef_path: lef/tt_um_melvi_n_10_protoemu.lef
+          verilog_path: netlist/tt_um_melvi_n_10_protoemu.nl.v
+          pdk: ihp-sg13cmos5l
 
   precheck:
     needs: gds
@@ -24,15 +34,50 @@ jobs:
       - name: Run Tiny Tapeout Precheck
         uses: TinyTapeout/tt-gds-action/precheck@ttihp27a
 
+  # Tiny Tapeout's gl_test action reads the PDK version from the GDS artifact, which the
+  # custom GDS action does not record, so the gate-level test is run here directly, with the
+  # PDK version the layout was built with (LibreLane 3.1.0.dev4's default).
   gl_test:
     needs: gds
     runs-on: ubuntu-24.04
+    env:
+      PDK: ihp-sg13cmos5l
+      PDK_ROOT: /home/runner/pdk
     steps:
       - name: checkout repo
         uses: actions/checkout@v6
+
+      - name: Install PDK
+        uses: TinyTapeout/ciel-action@v1
         with:
-          submodules: recursive
+          pdk_name: ihp-sg13cmos5l
+          pdk_version: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          pdk_root: /home/runner/pdk
 
-      - name: GL test
-        uses: TinyTapeout/tt-gds-action/gl_test@ttihp27a
+      - name: Setup python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
 
+      - name: Install Python packages
+        run: pip install -r test/requirements.txt
+
+      - name: Install Icarus Verilog 13
+        run: |
+          wget -q https://github.com/TinyTapeout/iverilog/releases/download/v13.0/iverilog_13.0-1_amd64.deb
+          sudo apt-get update -y && sudo apt-get install -y ./iverilog_13.0-1_amd64.deb
+
+      - name: Run tests on the routed netlist
+        run: |
+          cp netlist/tt_um_melvi_n_10_protoemu.nl.v test/gate_level_netlist.v
+          cd test
+          make clean
+          GATES=yes make
+          python -m cocotb_tools.check_results results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gatelevel_test_results
+          path: test/results.xml

@@ -37,6 +37,15 @@ tested on the whole chip through its pins against an independent model of the pr
 WS2812, JTAG and PS/2 were written after the RTL was finished, with no change to the chip:
 that is the point of the design.
 
+* **Concurrent protocols:** the two engines run independently, for example UART TX and RX at
+  once (tested), or USB transmit on one engine looped into USB receive on the other (tested).
+* **Both roles:** SPI and I2C each have controller and target programs, plus an I2C bus monitor
+  that reports START/STOP as events and IRQs, useful for debugging a bus without touching it.
+* **Protocol work in hardware, not the host:** for USB the chip does NRZI coding, bit stuffing
+  and destuffing, SYNC-based clock recovery and end-of-packet detection itself; the CRC unit
+  computes any CRC from 1 to 32 bits (USB CRC5/CRC16, CAN CRC-15, CRC-32) as bits go out or
+  come in.
+
 ## Example
 
 A UART transmitter is 8 instructions ([`uart_tx.pe`](sw/examples/uart_tx.pe)):
