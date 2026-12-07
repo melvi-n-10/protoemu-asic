@@ -1,7 +1,7 @@
 # Verification report
 
 How ProtoEmu was verified, what was found, and what is still open. Every number here comes
-from a run that can be repeated with the commands in §10.
+from a run that can be repeated with the commands in §12.
 
 ## 1. Strategy
 
@@ -14,6 +14,7 @@ Five layers. Each one checks the layer above against something written separatel
 | Engine RTL (`src/pe_engine.v`) | The model, **every clock cycle**, on random programs | `test/engine/test_engine_diff.py` |
 | Whole chip RTL (`src/project.v` and below) | Independent protocol models, through the real pins and host SPI link only | `test/test.py` |
 | Routed netlist | The same chip tests, with IHP cell models | `scripts/gl_test_local.sh` |
+| FIFO, event flags, pin crossbar, host pop path | Formal properties, proved for every reachable state | `formal/` |
 
 The rule throughout: a test's expected values never come from the code under test. Protocol
 models in `test/test.py` are written from the protocol specifications and datasheets, not
@@ -76,7 +77,36 @@ compared on.
 Reaching full coverage needed stimulus fixes (event indices, stuffing lengths, the idiomatic
 snippets, per-trial FIFO traffic); each hole was found by the coverage check, not by luck.
 
-## 5. Is the testing strong enough? (planted bugs)
+## 5. Formal proofs
+
+Random testing shows the design works on the cases it tried; a formal proof covers every
+reachable state. Four blocks were chosen where a short list of properties says everything that
+matters, proved with SymbiYosys over the real RTL (`bash formal/run_all.sh`, about 90 s;
+details in `formal/README.md`):
+
+| Block | Proved | Method |
+|---|---|---|
+| RX/TX FIFOs | never over- or under-filled; refused push/pop changes nothing; every word out exactly once, in order, unchanged (a solver-chosen word is tracked from push to pop) | k-induction |
+| Event flags | set beats clear; a pulse lasts exactly one cycle; untouched flags hold; IRQs latch until cleared | k-induction |
+| Pin crossbar, whole core with both engines | an open-drain pin never drives high; a push-pull pin follows only its owner engine | induction over every state |
+| Host RX pop, stated from the host's side of SPI | only a pop command pops; a word is popped only right after the host clocked its first bit (so ending a transaction early loses nothing); an empty FIFO is never popped; the 32 bits the host receives are exactly the popped word | unbounded proof (ABC PDR) |
+
+**Non-vacuity and strength.** Cover statements (or, for the host proof, a PDR trace of two whole
+words delivered in a row, 161 cycles) show the properties are not trivially true. Seven planted
+bugs, including the original lossy-pop design, each make a proof fail.
+
+**What formal found.** If reset is released in the middle of an SPI transaction with SCK high,
+the host interface sees a phantom clock edge and every later bit shifts by one. The demo board
+resets the project before using it, so this is documented in `docs/host_interface.md` and
+stated as an assumption rather than changed in silicon.
+
+**How the properties are attached.** Each `formal/*_props.vh` is included at the end of its
+module under `` `ifdef FORMAL ``. Open-source Yosys does not support SystemVerilog `bind`
+(Yosys 0.33 silently dropped it, which a deliberately false property exposed). Synthesis never
+defines `FORMAL`: the whole chip synthesized from the original and the hooked sources gives
+byte-identical netlists, so the submitted layout is unaffected.
+
+## 6. Is the testing strong enough? (planted bugs)
 
 A test that passes proves little unless it would fail on a wrong design. Bugs were planted
 deliberately, one at a time, and the test run on each:
@@ -106,7 +136,7 @@ wrong waveforms instead of accepting anything:
 * WS2812: a 20 % slow divider fails the datasheet period window.
 * PS/2: a frame with a wrong parity bit is rejected by the host-side decoder.
 
-## 6. Chip-level tests (24, at 40 MHz)
+## 7. Chip-level tests (24, at 40 MHz)
 
 All through the pins and the SPI host link, against models written independently from the
 firmware.
@@ -126,7 +156,7 @@ firmware.
 | PS/2 | make/break codes for one key, bad-parity frame rejected | keyboard model at 12.5 kHz |
 | Board demo | `demo/micropython/protoemu_demo.py` run unchanged: link check, UART loopback through a modelled bidirectional pad, I2C scan finds the one target | the demo's own bit-banged SPI, via cocotb `bridge`/`resume`; I2C target model |
 
-## 7. Bugs found by verification
+## 8. Bugs found by verification
 
 Every one was found by a test, not by inspection, and fixed in spec, model and RTL together
 where it applied.
@@ -141,13 +171,14 @@ where it applied.
 | I2C controller model (zero hold time) | Target firmware judged START by SDA, giving false STARTs | START now judged by SCL |
 | USB tests | NRZI reference level at SYNC; RX FIFO overflow on maximum-length packets; off-centre sampling | SYNC-relative NRZI; drop SYNC from the FIFO; `SYNC_LOAD` sample point |
 | Physical design | Pad cells used as buffers by synthesis | `EXTRA_EXCLUDED_CELLS` (see `architecture.md` §8) |
+| Formal proof of the host pop path | Reset released mid-transaction with SCK high gives a phantom clock edge | Documented host requirement (`host_interface.md`); the demo board resets before use |
 
 Test-bench bugs were also found and fixed (SPI mode-2 clock not idle before the device model
 attached; a float conversion in a SYNC_LOAD helper; an EOP check measured from mid-bit; a
 period filter at 100 kHz). They are listed so a passing result is not mistaken for proof that
 the test bench was right first time.
 
-## 8. Gate-level simulation
+## 9. Gate-level simulation
 
 The chip tests run on the routed netlist with IHP SG13CMOS5L cell models. This needs Icarus
 Verilog 13: under Icarus 12 the IHP flip-flop models output X forever (isolated with a
@@ -163,7 +194,7 @@ one-flip-flop testbench).
 The two board-demo tests were added after the layout; the GitHub run above includes them, so
 the demo script itself has been run against the routed netlist.
 
-## 9. Physical sign-off
+## 10. Physical sign-off
 
 Submission candidate (2026-12-05, current RTL, 40 MHz), from LibreLane's own checkers: routing
 DRC, Magic DRC and LVS clean; 0 antenna violations; setup slack +4.62 ns at the slow corner
@@ -177,11 +208,12 @@ long-wire repeater insertion.
 and runs all 24 chip tests on the netlist. Run 47668392523: gds, precheck and gate-level test
 all green. Details in `architecture.md` §8.
 
-## 10. Limitations and open items
+## 11. Limitations and open items
 
 * **No silicon or FPGA testing.** Everything is simulation; there was no FPGA board.
-* **No formal proofs yet.** Equivalence of RTL and model rests on random differential testing
-  with coverage, which can miss a corner the generator never reaches.
+* **The engine is not formally proved.** Engine RTL against the model rests on random
+  differential testing with enforced coverage, which can miss a corner the generator never
+  reaches; formal proofs cover the FIFOs, event flags, pin crossbar and host pop path (§5).
 * **Electrical behaviour is not modelled.** USB tests check logic levels and timing only, not
   drive strength, edge rates or the 1.5 kΩ pull-up; I2C uses an ideal pull-up.
 * **External timing** uses LibreLane's generic I/O constraints (5 ns input and output delay).
@@ -192,12 +224,13 @@ all green. Details in `architecture.md` §8.
   spare tick or memory for it (see `isa.md` §6). The CRC unit itself is verified.
 * **SWD** is not implemented; it waits for a check against the ARM specification.
 
-## 11. Reproducing
+## 12. Reproducing
 
 ```bash
 python -m pytest -q model sw                     # model + assembler tests
 cd test/engine && TRIALS=300 python -m pytest -q  # engine vs model, coverage enforced
 cd test && make -B                                # 24 chip tests (RTL)
+bash formal/run_all.sh                            # formal proofs
 bash scripts/harden_local.sh                      # layout (local Docker, ~16 h)
 bash scripts/gl_test_local.sh                     # chip tests on the routed netlist
 ```

@@ -1,0 +1,24 @@
+# pe_host RX pop: only pop commands pop, never before the first bit, never an empty FIFO,
+# and the host receives exactly the popped word (see pe_host_props.vh).
+#   prove: unbounded proof with ABC's PDR engine
+#   reach: non-vacuity; PDR must find a trace in which two words in a row are delivered
+[tasks]
+prove
+reach
+
+[options]
+mode prove
+reach: expect fail
+aigsmt z3
+
+[engines]
+abc pdr
+
+[script]
+prove: read -formal -D FORMAL -I . pe_host.v
+reach: read -formal -D FORMAL -D FORMAL_REACH -I . pe_host.v
+prep -top pe_host
+
+[files]
+../src/pe_host.v
+pe_host_props.vh

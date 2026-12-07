@@ -270,4 +270,8 @@ module pe_core (
     end
   endgenerate
 
+`ifdef FORMAL
+`include "pe_core_props.vh"
+`endif
+
 endmodule

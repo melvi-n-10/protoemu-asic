@@ -1,0 +1,22 @@
+# pe_fifo: count, flags, refused push/pop, and in-order lossless delivery (k-induction).
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 16
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -D FORMAL -I . pe_fifo.v
+chparam -set W 8 pe_fifo
+prep -top pe_fifo
+
+[files]
+../src/pe_fifo.v
+pe_fifo_props.vh

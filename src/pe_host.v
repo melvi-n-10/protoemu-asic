@@ -186,4 +186,8 @@ module pe_host (
     end
   end
 
+`ifdef FORMAL
+`include "pe_host_props.vh"
+`endif
+
 endmodule

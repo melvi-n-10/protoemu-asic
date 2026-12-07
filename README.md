@@ -99,6 +99,8 @@ host.push(0, [0x4A, 0x53])           # sends "JS" on pin P8 at 115200 baud
 * **RTL vs model:** the engine RTL and the model compared on full state **every clock cycle**
   on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 13 deliberately
   planted bugs were all caught.
+* **Formal proofs:** SymbiYosys proves the FIFOs, event flags, open-drain pin safety and the
+  host's lossless RX pop for every reachable state (`formal/`, 90 seconds to run).
 * **Chip tests:** 24 cocotb tests through the real pins and SPI link only, two of which run
   the MicroPython board demo unchanged against the RTL.
 * **Gate level:** all 22 pass on the routed netlist with IHP cell models.
@@ -110,6 +112,7 @@ Details, including every bug the tests found, are in [`docs/verification.md`](do
 ```
 src/           Verilog RTL (top: tt_um_melvi_n_10_protoemu in project.v) and LibreLane config
 model/         Cycle-accurate Python reference model and its tests
+formal/        SymbiYosys proofs (properties included into the RTL under `ifdef FORMAL`)
 sw/            Assembler (pe_asm.py), host library (pe_host.py), example programs
 test/          Chip-level cocotb tests; test/engine/ has the RTL-vs-model differential test
 demo/          MicroPython demo for the Tiny Tapeout demo board
@@ -128,6 +131,7 @@ source ~/venvs/tt/bin/activate
 python -m pytest -q model sw                    # model + assembler tests
 (cd test/engine && TRIALS=300 python -m pytest -q)   # engine RTL vs model, coverage enforced
 (cd test && make -B)                            # 24 chip tests
+bash formal/run_all.sh                          # formal proofs (SymbiYosys, Z3)
 python sw/pe_asm.py sw/examples/uart_tx.pe      # assemble a program to hex
 ```
 

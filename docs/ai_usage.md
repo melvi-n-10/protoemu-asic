@@ -33,12 +33,14 @@ tested against something written independently of it:
   enforced functional coverage;
 * every protocol through the chip's pins against separate protocol models, plus negative
   checks showing those models reject wrong waveforms;
-* the tests themselves by planting bugs deliberately (13, all caught);
+* the tests themselves by planting bugs deliberately (13, all caught; 7 more for the proofs);
+* key blocks by formal proof (FIFOs, event flags, pin crossbar, host pop path), each proof
+  checked against planted bugs;
 * the routed layout by gate-level simulation and LibreLane's sign-off checks (DRC, LVS,
   antenna, timing).
 
 The tests found real mistakes in AI-written code and specifications, listed in
-`docs/verification.md` §7, which is why this checking mattered.
+`docs/verification.md` §8, which is why this checking mattered.
 
 ## Log
 
@@ -64,3 +66,4 @@ The tests found real mistakes in AI-written code and specifications, listed in
 | 2026-12-03 | Claude | Analysed 272 max-slew / 104 max-cap warnings by joining the STA `checks.rpt` with the SDF (cell types, connections): weak cells with low fanout driving long wires; enabled `DESIGN_REPAIR_MAX_WIRE_LENGTH` (500 µm) | Rebuild: 39 / 8 warnings, setup slack +2.18 → +4.62 ns, DRC/LVS/antenna clean, 22/22 gate-level tests |
 | 2026-12-05 | Claude | MicroPython demo for the demo board (`demo/micropython/`): bit-banged SPI link, link check, UART loopback through the bidirectional pad, I2C scan; `make_programs.py` pre-assembles examples for MicroPython; 2 cocotb tests that run the demo unchanged against the RTL; README and datasheet page rewritten | Demo tests pass against the RTL via cocotb `bridge`/`resume` (24/24 chip tests); demo and host library run on the MicroPython 1.22 Unix port with identical SPI frames to CPython; 2 planted demo bugs caught. SDK calls taken from the TT SDK source; `Board` not run on hardware |
 | 2026-12-06 | Claude | Custom GDS submission: read the `ttihp27a` custom_gds, precheck and gl_test actions and tt-support-tools to find the required files (GDS, LEF, unpowered `nl` netlist for CMOS5L); `scripts/stage_submission.sh`; `gds.yaml` with our own gate-level job pinned to the layout's PDK version (TT's gl_test action needs a PDK version the custom route does not record) | GitHub run 47668392523: gds, precheck and gate-level test (24/24) all pass |
+| 2026-12-07 | Claude | Formal verification with SymbiYosys (`formal/`): properties for the FIFO, event flags, pin crossbar (whole core) and host RX pop path; `ifdef FORMAL` include hooks in 4 RTL files; `run_all.sh` | All proofs pass (k-induction, PDR); covers/PDR trace show non-vacuity; 7 planted bugs all caught; whole-chip synthesis with and without hooks gives identical netlists. Found: phantom SPI edge if reset is released mid-transaction (documented). Found and fixed 3 mistakes in my own properties; Yosys 0.33 silently ignoring `bind` caught with a false property |

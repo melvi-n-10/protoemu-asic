@@ -54,4 +54,8 @@ module pe_fifo #(
     end
   end
 
+`ifdef FORMAL
+`include "pe_fifo_props.vh"
+`endif
+
 endmodule

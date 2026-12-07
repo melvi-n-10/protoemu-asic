@@ -1,0 +1,26 @@
+# pe_core pin crossbar: open-drain safety and owner selection, for every state of the core.
+# The properties are combinational over the core's state, so a 1-step induction covers all
+# reachable states. Other modules' properties are proved in their own .sby files.
+[options]
+mode prove
+depth 1
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -D FORMAL -I . pe_core.v pe_engine.v pe_fifo.v pe_events.v pe_host.v
+hierarchy -top pe_core
+chformal -remove pe_core %n
+prep -top pe_core
+
+[files]
+../src/pe_core.v
+../src/pe_engine.v
+../src/pe_fifo.v
+../src/pe_events.v
+../src/pe_host.v
+pe_core_props.vh
+pe_fifo_props.vh
+pe_events_props.vh
+pe_host_props.vh

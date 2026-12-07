@@ -40,4 +40,8 @@ module pe_events (
     end
   end
 
+`ifdef FORMAL
+`include "pe_events_props.vh"
+`endif
+
 endmodule

@@ -17,6 +17,11 @@ everything on this page for Python and MicroPython.
 All three inputs pass through 2-flop synchronizers and are oversampled in the `clk`
 domain, hence the clk/10 limit.
 
+**Keep CS_N high while the chip is in reset.** If reset is released in the middle of a
+transaction with SCK high, the SCK edge detector (reset to "low") sees a phantom rising edge
+and the rest of that transaction is shifted by one bit; the next transaction is fine. Found by
+the formal proof `formal/host_pop.sby`. The demo board resets the project before talking to it.
+
 ## Commands
 
 The first byte is `{op[7:4], eng[3:0]}`. `eng` is the engine number (0, 1) or 15 for the

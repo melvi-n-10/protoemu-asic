@@ -1,0 +1,21 @@
+# pe_events: set/clear priority, one-cycle pulses, hold, IRQ latching (k-induction).
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 8
+cover: mode cover
+cover: depth 8
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -D FORMAL -I . pe_events.v
+prep -top pe_events
+
+[files]
+../src/pe_events.v
+pe_events_props.vh
