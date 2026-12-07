@@ -7,6 +7,13 @@ name: gds
 
 on:
   push:
+    paths:          # only when the submitted layout, the tests or this workflow change
+      - 'gds/**'
+      - 'lef/**'
+      - 'netlist/**'
+      - 'test/**'
+      - 'info.yaml'
+      - '.github/workflows/gds.yaml'
   workflow_dispatch:
 
 jobs:

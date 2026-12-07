@@ -158,9 +158,10 @@ one-flip-flop testbench).
 | 40 MHz, with EXEC (2026-12-02) | 12 | 12/12 pass |
 | Current RTL, EXEC removed, USB coder (2026-12-03) | 22 | 22/22 pass |
 | Same RTL, long-wire repair (2026-12-05, submission candidate) | 22 | 22/22 pass |
+| Submitted netlist, on GitHub Actions (2026-12-07, `gds` workflow) | 24 | 24/24 pass |
 
-The two board-demo tests were added after the layout and run at RTL only; they use the
-same chip functions as the gate-level UART and I2C tests.
+The two board-demo tests were added after the layout; the GitHub run above includes them, so
+the demo script itself has been run against the routed netlist.
 
 ## 9. Physical sign-off
 
@@ -168,7 +169,13 @@ Submission candidate (2026-12-05, current RTL, 40 MHz), from LibreLane's own che
 DRC, Magic DRC and LVS clean; 0 antenna violations; setup slack +4.62 ns at the slow corner
 (1.08 V, 125 °C); hold slack +0.12 ns at the fast corner (1.32 V, −40 °C); no pad cells.
 Max-slew and max-capacitance warnings fell from 272 and 104 to 39 and 8 after enabling
-long-wire repeater insertion. Details in `architecture.md` §8.
+long-wire repeater insertion.
+
+**Tiny Tapeout precheck: passed** (2026-12-07). The layout is committed in `gds/`, `lef/` and
+`netlist/`, and `.github/workflows/gds.yaml` packages it with Tiny Tapeout's custom GDS action
+(`ttihp27a`), runs the official precheck (including KLayout DRC, which the local build skips)
+and runs all 24 chip tests on the netlist. Run 47668392523: gds, precheck and gate-level test
+all green. Details in `architecture.md` §8.
 
 ## 10. Limitations and open items
 
@@ -181,6 +188,8 @@ long-wire repeater insertion. Details in `architecture.md` §8.
 * **Host SPI clock** is specified as at most clk/10 and tested at that ratio, not beyond.
 * **Max slew / max capacitance warnings:** 39 and 8 remain after long-wire repair (from 272
   and 104); the remaining ones are not yet analysed.
+* **USB CRC is computed by the host**, not by the chip's CRC unit: the USB firmware has no
+  spare tick or memory for it (see `isa.md` §6). The CRC unit itself is verified.
 * **SWD** is not implemented; it waits for a check against the ARM specification.
 
 ## 11. Reproducing

@@ -17,7 +17,7 @@ Entry for the Jane Street Protocol Emulator ASIC competition, built on
 | Protocol helpers in hardware | Configurable CRC (1–32 bits), NRZI encode/decode, bit stuffing/destuffing, differential output |
 | Timing | Fractional clock divider per engine, WAIT with timeout, sync-to-edge sampling, global TIME counter |
 | Host link | SPI target (mode 0, up to clk/10) for loading, configuring and moving data |
-| Layout | Signs off at 40 MHz: DRC, LVS and antenna clean, setup slack +4.62 ns at the slow corner |
+| Layout | Signs off at 40 MHz: DRC, LVS and antenna clean, setup slack +4.62 ns at the slow corner; passes the Tiny Tapeout precheck |
 
 ## Protocols
 
@@ -42,9 +42,10 @@ that is the point of the design.
 * **Both roles:** SPI and I2C each have controller and target programs, plus an I2C bus monitor
   that reports START/STOP as events and IRQs, useful for debugging a bus without touching it.
 * **Protocol work in hardware, not the host:** for USB the chip does NRZI coding, bit stuffing
-  and destuffing, SYNC-based clock recovery and end-of-packet detection itself; the CRC unit
-  computes any CRC from 1 to 32 bits (USB CRC5/CRC16, CAN CRC-15, CRC-32) as bits go out or
-  come in.
+  and destuffing, SYNC-based clock recovery and end-of-packet detection itself. A CRC unit
+  computes any CRC from 1 to 32 bits (CRC5/CRC16, CAN CRC-15, CRC-32) as bits go out or come
+  in; the USB examples still leave the CRC to the host, for timing and memory reasons explained
+  in `docs/isa.md` §6.
 
 ## Example
 
@@ -131,8 +132,11 @@ python sw/pe_asm.py sw/examples/uart_tx.pe      # assemble a program to hex
 ```
 
 The layout takes about 18 hours, longer than GitHub Actions allows, so it is built locally
-in Docker: `bash scripts/harden_local.sh`, then `bash scripts/gl_test_local.sh` for the
-gate-level tests.
+in Docker (`bash scripts/harden_local.sh`, then `bash scripts/gl_test_local.sh` for the
+gate-level tests) and submitted through Tiny Tapeout's custom GDS route:
+`bash scripts/stage_submission.sh` copies the signed-off GDS, LEF and netlist into the repo,
+and the `gds` workflow packages them, runs the **Tiny Tapeout precheck** and runs all 24 tests
+on the netlist. All three pass.
 
 ## License
 

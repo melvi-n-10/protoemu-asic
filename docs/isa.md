@@ -139,6 +139,15 @@ move one bit per instruction anyway, and this keeps the CRC logic to one bit per
 or reflected). Read the result with `MOV X, CRC` or `MOV X, ~CRC`. One engine covers
 USB CRC5 and CRC16, Ethernet CRC32, CAN CRC15 and Dallas CRC8 with no extra firmware cost.
 
+**Limit found while writing the USB firmware.** The CRC itself costs nothing per bit, but
+switching from data bits to CRC bits at the end of a packet does. At 4 ticks per bit,
+`usb_ls_tx.pe` uses every tick (send, stuffing check, count, loop), so the 1–2 instructions
+needed to load the CRC into OSR would stretch one bit by 25–50 %. Checking the CRC on receive
+fits in time but adds about 7 instructions, and TX plus RX then exceed the 32-word memory.
+The USB examples therefore leave the CRC to the host (`usb_crc5`/`usb_crc16` in
+`sw/pe_host.py`). A future version could let `OUT` draw from the CRC register directly, or
+give each engine its own instruction memory.
+
 ## 7. Line-coding helpers (per engine)
 
 - **NRZI encode and decode** on the engine's data pin (`OUT_BASE` bit 0 for output,
