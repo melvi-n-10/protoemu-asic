@@ -8,7 +8,8 @@
 set -euo pipefail
 SRC="$(cd "$(dirname "$0")/.." && pwd)"
 WORK="$HOME/pe_harden"
-export PDK_ROOT="$HOME/ttsetup/pdk" PDK=ihp-sg13cmos5l LIBRELANE_TAG=3.1.0.dev4
+# LibreLane version used by Tiny Tapeout's ttihp27a GDS action (it picks IHP PDK e73adb40)
+export PDK_ROOT="$HOME/ttsetup/pdk" PDK=ihp-sg13cmos5l LIBRELANE_TAG=3.1.0.dev8
 
 command -v docker >/dev/null || { echo "docker not found: sudo apt install -y docker.io && sudo usermod -aG docker \$USER, then reopen Ubuntu."; exit 1; }
 docker info >/dev/null 2>&1 || { echo "Docker daemon not reachable: sudo systemctl start docker (or sudo service docker start); if 'permission denied', reopen Ubuntu after usermod."; exit 1; }
