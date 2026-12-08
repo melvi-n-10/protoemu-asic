@@ -1137,3 +1137,229 @@ async def test_demo_script_i2c_scan(dut):
     host = await demo_host(b)
     assert await bridge(demo.i2c_scan)(host, 0x4E, 0x52) == [0x50]
     assert t.log == ["S", "P"] * 5
+
+
+# ----------------------------------------------------------------------------
+# CAN: independent model (own CRC-15, stuffing, frame layout) on a wired-AND bus
+# ----------------------------------------------------------------------------
+from pe_host import can_tx_words, can_rx_frame, can_rx_words_needed  # noqa: E402
+
+CAN_BIT = int(CLK_HZ / 500e3)        # 500 kbit/s: 80 clocks per bit
+CAN_TXD, CAN_RXD = 0, 1               # chip pins: TXD open-drain on P0, RXD on P1
+CAN_XCVR_DELAY = 4                    # clocks through the transceiver and back
+
+
+def can_crc15(bits):
+    crc = 0
+    for b in bits:
+        fb = b ^ ((crc >> 14) & 1)
+        crc = (crc << 1) & 0x7FFF
+        if fb:
+            crc ^= 0x4599
+    return crc
+
+
+def can_model_frame(ident, data):
+    """Unstuffed SOF..CRC bits, written from the CAN 2.0A frame format."""
+    f = [0] + [int(c) for c in f"{ident:011b}"] + [0, 0, 0] + [int(c) for c in f"{len(data):04b}"]
+    for b in data:
+        f += [int(c) for c in f"{b:08b}"]
+    return f + [int(c) for c in f"{can_crc15(f):015b}"]
+
+
+def can_stuff(bits):
+    out, run, last = [], 0, None
+    for b in bits:
+        out.append(b)
+        run = run + 1 if b == last else 1
+        last = b
+        if run == 5:
+            out.append(1 - b)
+            run, last = 1, 1 - b
+    return out
+
+
+class CanBus:
+    """Wired-AND bus with a pull-up: dominant (0) if the chip's open-drain TXD pulls low or the
+    model node drives dominant. The chip's RXD sees the bus a few clocks later."""
+
+    def __init__(self, dut, board):
+        self.dut, self.b = dut, board
+        self.model_tx = 1
+        self.level = 1
+        self.hist = [1] * CAN_XCVR_DELAY
+
+    def chip_tx(self):
+        oe = (int(self.dut.uio_oe.value) >> CAN_TXD) & 1
+        return 0 if oe and not ((int(self.dut.uio_out.value) >> CAN_TXD) & 1) else 1
+
+    async def run(self):
+        while True:
+            await FallingEdge(self.dut.clk)
+            self.level = self.chip_tx() & self.model_tx
+            self.hist.append(self.level)
+            d = self.hist.pop(0)
+            self.b.uio = (self.b.uio & ~((1 << CAN_RXD) | (1 << CAN_TXD))) | (d << CAN_RXD) | (1 << CAN_TXD)
+            self.b._apply()
+
+
+async def can_model_receive(dut, bus, ack=True, bit=CAN_BIT):
+    """A CAN node receiving one frame: hard sync on SOF, samples mid-bit, checks the stuffing
+    rule, decodes, checks the CRC, drives the ACK slot. Returns (ident, data, crc_ok)."""
+    while bus.level == 1:
+        await RisingEdge(dut.clk)
+    await ClockCycles(dut.clk, bit // 2)               # middle of SOF
+    raw, des, run, last = [0], [0], 1, 0
+    need = None
+    while need is None or len(des) < need:
+        await ClockCycles(dut.clk, bit)
+        b = bus.level
+        raw.append(b)
+        if run == 5:                                   # must be a stuff bit
+            assert b != last, f"stuff error after {raw}"
+            run, last = 1, b
+            continue
+        run = run + 1 if b == last else 1
+        last = b
+        des.append(b)
+        if len(des) == 19:
+            dlc = int("".join(map(str, des[15:19])), 2)
+            need = 19 + 8 * dlc + 15
+    if run == 5:                                       # stuff bit after the CRC
+        await ClockCycles(dut.clk, bit)
+        assert bus.level != last, "missing stuff bit after the CRC"
+    await ClockCycles(dut.clk, bit)
+    assert bus.level == 1, "CRC delimiter must be recessive"
+    await ClockCycles(dut.clk, bit // 2)               # start of the ACK slot
+    ident = int("".join(map(str, des[1:12])), 2)
+    dlc = int("".join(map(str, des[15:19])), 2)
+    data = [int("".join(map(str, des[19 + 8 * i:27 + 8 * i])), 2) for i in range(dlc)]
+    crc_ok = can_crc15(des[:19 + 8 * dlc]) == int("".join(map(str, des[19 + 8 * dlc:])), 2)
+    if ack and crc_ok:
+        bus.model_tx = 0
+    await ClockCycles(dut.clk, bit)
+    bus.model_tx = 1
+    for _ in range(8):                                 # ACK delimiter + EOF: recessive
+        await ClockCycles(dut.clk, bit)
+        assert bus.level == 1, "ACK delimiter / EOF must be recessive"
+    return ident, data, crc_ok
+
+
+async def can_model_send(dut, bus, ident, data, bit=CAN_BIT, corrupt_crc=False, rate=1.0):
+    """A CAN node sending one frame; returns the bus level in the middle of the ACK slot."""
+    f = can_model_frame(ident, data)
+    if corrupt_crc:
+        f[-1] ^= 1
+    bits = can_stuff(f) + [1]                          # + CRC delimiter
+    step = bit * rate
+    t, now = 0.0, 0
+    for b in bits:
+        bus.model_tx = b
+        t += step
+        await ClockCycles(dut.clk, int(round(t)) - now)
+        now = int(round(t))
+    bus.model_tx = 1                                   # ACK slot: sent recessive
+    await ClockCycles(dut.clk, int(round(step / 2)))
+    ack = bus.level
+    await ClockCycles(dut.clk, int(round(step * 10.5)))  # rest of slot, ACK delim, EOF, IFS
+    return ack
+
+
+async def can_setup(dut, prog):
+    b = await boot(dut)
+    h = b.host
+    p = example(prog)
+    await h.load(p.words)
+    bus = CanBus(dut, b)
+    cocotb.start_soon(bus.run())
+    common = dict(clkdiv=CAN_BIT / 8, stuff_len=5, stuff_same=True, crc_width=15,
+                  crc_poly=0x4599, crc_seed=0, out_shift_right=False, in_shift_right=False)
+    if prog == "can_tx.pe":
+        await h.configure(0, p, out_base=CAN_TXD, out_count=1, set_base=CAN_TXD, set_count=1,
+                          in_base=CAN_RXD, autopull=True, pull_thresh=32, crc_feed_out=True, **common)
+    else:
+        await h.configure(0, p, in_base=CAN_RXD, set_base=CAN_TXD, set_count=1,
+                          autopush=True, push_thresh=32, stuff_path_rx=True, destuff=True,
+                          crc_feed_in=True, sync_load=CAN_SYNC_LOAD, **common)
+    await h.set_pins(owner_e1=0, open_drain=1 << CAN_TXD)
+    await h.start(0)
+    return b, h, bus
+
+
+CAN_SYNC_LOAD = 0x200   # 2 clocks: centres the samples (measured, see can_rx.pe)
+
+
+@cocotb.test()
+async def test_can_tx_frames_with_chip_crc(dut):
+    """can_tx.pe sends frames the independent CAN node decodes: stuffing correct (the node
+    checks every stuff bit), CRC-15 computed by the chip correct, ACK reported to the host.
+    Identifier 0 and all-ones data force long stuffing runs."""
+    b, h, bus = await can_setup(dut, "can_tx.pe")
+    frames = [(0x123, [0xDE, 0xAD, 0xBE, 0xEF]), (0x000, []), (0x7FF, [0xFF] * 8),
+              (0x555, [0x00, 0x0F, 0xF0])]
+    for ident, data in frames:
+        rx = cocotb.start_soon(can_model_receive(dut, bus))
+        await h.push(0, can_tx_words(ident, data))
+        got = await rx
+        assert got == (ident, data, True), (hex(ident), got)
+        for _ in range(200):
+            st = await h.status()
+            if st["rx"][0]:
+                break
+        assert [w & 1 for w in await h.pop(0, 1)] == [0], "ACK should be reported"
+    # nobody acknowledges: the chip reports it
+    rx = cocotb.start_soon(can_model_receive(dut, bus, ack=False))
+    await h.push(0, can_tx_words(0x321, [1, 2]))
+    await rx
+    for _ in range(200):
+        if (await h.status())["rx"][0]:
+            break
+    assert [w & 1 for w in await h.pop(0, 1)] == [1], "missing ACK should be reported"
+
+
+async def can_read_frame(h):
+    """Pop one frame's words from can_rx.pe (the first word says how many there are)."""
+    words = []
+    for _ in range(400):
+        st = await h.status()
+        if st["rx"][0]:
+            words += await h.pop(0, st["rx"][0])
+        if words and len(words) >= can_rx_words_needed(words[0]):
+            return words
+    raise AssertionError(f"frame not received: {words}")
+
+
+@cocotb.test()
+async def test_can_rx_frames_crc_check_and_ack(dut):
+    """can_rx.pe receives frames from the independent CAN node: destuffs them, finds the length
+    from the DLC, checks the CRC on chip and drives the ACK slot. A frame with a corrupted CRC
+    is not acknowledged and raises event 1."""
+    b, h, bus = await can_setup(dut, "can_rx.pe")
+    await ClockCycles(dut.clk, 20 * CAN_BIT)           # bus idle
+    frames = [(0x123, [0xDE, 0xAD, 0xBE, 0xEF]), (0x000, []), (0x7FF, [0xFF] * 8),
+              (0x555, [0x00, 0x0F, 0xF0]), (0x0F0, [0x80])]
+    for ident, data in frames:
+        ack = await can_model_send(dut, bus, ident, data)
+        assert ack == 0, f"chip did not acknowledge {ident:#x}"
+        fr = can_rx_frame(await can_read_frame(h))
+        assert (fr["ident"], fr["data"]) == (ident, data), (hex(ident), fr)
+        assert (await h.status())["events"] == 0
+    ack = await can_model_send(dut, bus, 0x2AA, [1, 2, 3], corrupt_crc=True)
+    assert ack == 1, "a frame with a bad CRC must not be acknowledged"
+    await can_read_frame(h)                            # its words still arrive
+    assert (await h.status())["events"] & 2, "CRC error event"
+
+
+
+@cocotb.test()
+async def test_can_rx_tolerates_sender_clock_error(dut):
+    """8-byte frames (the longest) from a sender whose clock is 0.3 % fast and 0.3 % slow:
+    the receiver syncs once per frame on SOF, so the error adds up over ~140 bits. Measured
+    limits are -0.45 % and +0.35 % (see can_rx.pe)."""
+    b, h, bus = await can_setup(dut, "can_rx.pe")
+    await ClockCycles(dut.clk, 20 * CAN_BIT)
+    for rate in (0.997, 1.003):
+        for ident, data in [(0x7FF, [0xFF] * 8), (0x555, [0xA5] * 8)]:
+            ack = await can_model_send(dut, bus, ident, data, rate=rate)
+            fr = can_rx_frame(await can_read_frame(h))
+            assert ack == 0 and (fr["ident"], fr["data"]) == (ident, data), (rate, hex(ident), fr)

@@ -33,8 +33,9 @@ tested on the whole chip through its pins against an independent model of the pr
 | **WS2812 LEDs** | `ws2812.pe` (4 instructions) | Every bit inside the datasheet timing windows |
 | **JTAG** | `jtag.pe` (2 instructions) | IDCODE and BYPASS against an IEEE 1149.1 TAP model |
 | **PS/2 keyboard** | `ps2_host_rx.pe` | Make/break codes; bad-parity frames rejected |
+| **CAN 2.0A** | `can_tx.pe` (30 instructions), `can_rx.pe` (32) | 500 kbit/s. TX: bit stuffing and the CRC-15 computed **on chip**, ACK reported. RX: destuffing, frame length from the DLC, CRC checked **on chip**, ACK driven, CRC errors raise an IRQ; sender clock error −0.45 % to +0.35 % |
 
-WS2812, JTAG and PS/2 were written after the RTL was finished, with no change to the chip:
+WS2812, JTAG, PS/2 and CAN were written after the RTL was finished, with no change to the chip:
 that is the point of the design.
 
 * **Concurrent protocols:** the two engines run independently, for example UART TX and RX at
@@ -97,11 +98,11 @@ host.push(0, [0x4A, 0x53])           # sends "JS" on pin P8 at 115200 baud
 * **Reference model:** a cycle-accurate Python model of the engine, itself checked against
   independent protocol encoders and published CRC check values.
 * **RTL vs model:** the engine RTL and the model compared on full state **every clock cycle**
-  on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 13 deliberately
+  on random programs: 1.44 M cycles, 0 mismatches, 69 coverage points all hit. 17 deliberately
   planted bugs were all caught.
 * **Formal proofs:** SymbiYosys proves the FIFOs, event flags, open-drain pin safety and the
   host's lossless RX pop for every reachable state (`formal/`, 90 seconds to run).
-* **Chip tests:** 24 cocotb tests through the real pins and SPI link only, two of which run
+* **Chip tests:** 27 cocotb tests through the real pins and SPI link only, two of which run
   the MicroPython board demo unchanged against the RTL.
 * **Gate level:** all 22 pass on the routed netlist with IHP cell models.
 
@@ -130,7 +131,7 @@ source ~/venvs/tt/bin/activate
 
 python -m pytest -q model sw                    # model + assembler tests
 (cd test/engine && TRIALS=300 python -m pytest -q)   # engine RTL vs model, coverage enforced
-(cd test && make -B)                            # 24 chip tests
+(cd test && make -B)                            # 27 chip tests
 bash formal/run_all.sh                          # formal proofs (SymbiYosys, Z3)
 python sw/pe_asm.py sw/examples/uart_tx.pe      # assemble a program to hex
 ```

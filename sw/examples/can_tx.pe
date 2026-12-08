@@ -1,0 +1,50 @@
+; CAN 2.0A transmitter: bit stuffing, CRC-15 computed on chip, ACK check.
+; Bit time = 8 ticks: clkdiv = clk / (8 * bit rate)  (10 at 40 MHz for 500 kbit/s).
+; Pins: OUT_BASE = SET_BASE = TXD (open-drain, on P0-P7, so the bus stays released while the
+;       chip is in reset); IN_BASE = RXD (the bus as the transceiver sees it).
+; Config: OSR shift LEFT (CAN is MSB first), autopull 32, stuff_len = 5, stuff_same (count
+;         identical bits), TX path; CRC width 15, poly 0x4599, seed 0, not reflected, feed_out.
+; Host: push can_tx_words(id, data) (sw/pe_host.py): [frame bits - 1, frame words...], the
+;       frame being SOF .. end of the data field, unstuffed. This program stuffs it, appends
+;       the CRC it computed, sends the delimiter, then pushes one word per frame:
+;       bit 0 = the bus in the ACK slot (0 = a receiver acknowledged).
+; Single transmitter: arbitration loss is not detected.
+.program can_tx
+    set pins, 1                 ; TXD released (recessive) ...
+    set pindirs, 1              ; ... then enabled: open-drain, so 0 = dominant, 1 = released
+    crc on
+.wrap_target
+    pull                        ; frame bit count - 1
+    out x, 32                   ; OSR now empty: the frame words autopull
+    set y, 1                    ; phase: 1 = frame bits, 0 = CRC bits
+    crc reset
+bit:
+    out pins, 1                 ; t0: next bit (frame bits feed the CRC; all feed the stuff counter)
+    jmp x--, more               ; t1
+    jmp y--, tocrc              ; t2: frame bits done: the CRC follows
+    jmp stuff, tst [3]          ; t3-6: CRC done: is a stuff bit due after it?
+    jmp tail                    ; t7
+tst:
+    nop                         ; t7
+    mov pins, ~pins [6]         ; stuff bit: the opposite of the bus, read back through RXD
+    jmp tail
+tail:
+    mov pins, ~null [7]         ; CRC delimiter: a 1 (leaves the stuff counter after a 1 for SOF)
+    nop [4]                     ; ACK slot: stay recessive ...
+    in pins, 1 [2]              ; ... and read the bus at 5/8 of the bit: 0 = acknowledged
+    push [63]                   ; report it; ACK delimiter, EOF and intermission:
+    nop [23]                    ;   11 recessive bits in all (64 + 24 ticks)
+.wrap
+tocrc:
+    mov osr, crc                ; t3
+    out null, 17                ; t4: the 15-bit CRC is now OSR[31:17], MSB first
+    set x, 14                   ; t5: 15 CRC bits
+    jmp stuff, sb               ; t6
+    jmp bit                     ; t7
+more:
+    jmp stuff, sb [4]           ; t2-6: five identical bits: a stuff bit is due
+    jmp bit                     ; t7
+sb:
+    nop                         ; t7
+    mov pins, ~pins [6]         ; stuff bit
+    jmp bit

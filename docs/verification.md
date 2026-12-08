@@ -126,8 +126,15 @@ deliberately, one at a time, and the test run on each:
 | Open-drain pin driving high | chip tests |
 | Board demo: SPI link bits sent LSB first | demo test (chip ID reads back 0) |
 | Board demo: UART receiver on the wrong pin | demo test (nothing received) |
+| CAN TX: stuff bit after 6 identical bits instead of 5 | CAN TX test (the model node's stuffing check) |
+| CAN TX: CRC polynomial off by one bit | CAN TX test (the model node's CRC check) |
+| CAN RX: CRC polynomial off by one bit | CAN RX test (no ACK) |
+| CAN RX: destuffing off | CAN RX test (no ACK) |
 
-All 13 were caught. Separately, these **negative checks** confirm the protocol models reject
+All 17 were caught. One lesson from doing this: the first "destuffing off" mutation
+passed, because the same configuration text also appears in the USB test and the edit
+landed there. A mutation only counts once it is confirmed to have changed what it was
+meant to; the corrected mutation fails as it should. Separately, these **negative checks** confirm the protocol models reject
 wrong waveforms instead of accepting anything:
 
 * SPI: the mode-0 program checked against the mode-1 device model fails.
@@ -136,7 +143,7 @@ wrong waveforms instead of accepting anything:
 * WS2812: a 20 % slow divider fails the datasheet period window.
 * PS/2: a frame with a wrong parity bit is rejected by the host-side decoder.
 
-## 7. Chip-level tests (24, at 40 MHz)
+## 7. Chip-level tests (27, at 40 MHz)
 
 All through the pins and the SPI host link, against models written independently from the
 firmware.
@@ -154,6 +161,7 @@ firmware.
 | WS2812 | 3 LEDs' colours decoded, every bit inside datasheet windows | waveform checker |
 | JTAG | IDCODE after reset, BYPASS, IR capture pattern | 16-state IEEE 1149.1 TAP model |
 | PS/2 | make/break codes for one key, bad-parity frame rejected | keyboard model at 12.5 kHz |
+| CAN 2.0A | TX: 4 frames incl. identifier 0 and all-ones data (long stuffing runs), CRC-15 from the chip, ACK and missing ACK reported; RX: 5 frames, length from the DLC, CRC checked and ACK driven by the chip, corrupted CRC rejected with an IRQ, sender clock ±0.3 % | independent CAN node on a wired-AND bus: own CRC-15, stuffing check, frame decoder and encoder |
 | Board demo | `demo/micropython/protoemu_demo.py` run unchanged: link check, UART loopback through a modelled bidirectional pad, I2C scan finds the one target | the demo's own bit-banged SPI, via cocotb `bridge`/`resume`; I2C target model |
 
 ## 8. Bugs found by verification
@@ -222,6 +230,10 @@ all green. Details in `architecture.md` §8.
   and 104); the remaining ones are not yet analysed.
 * **USB CRC is computed by the host**, not by the chip's CRC unit: the USB firmware has no
   spare tick or memory for it (see `isa.md` §6). The CRC unit itself is verified.
+* **CAN:** one transmitter is assumed (arbitration loss is not detected), and the receiver
+  synchronizes once per frame, so it tolerates a sender clock error of −0.45 % to +0.35 %
+  (measured), not the 1.58 % of controllers that resynchronize on every edge. Both programs
+  fill most of the 32-word memory, so a node is either transmitting or receiving at a time.
 * **SWD** is not implemented; it waits for a check against the ARM specification.
 
 ## 12. Reproducing
@@ -229,7 +241,7 @@ all green. Details in `architecture.md` §8.
 ```bash
 python -m pytest -q model sw                     # model + assembler tests
 cd test/engine && TRIALS=300 python -m pytest -q  # engine vs model, coverage enforced
-cd test && make -B                                # 24 chip tests (RTL)
+cd test && make -B                                # 27 chip tests (RTL)
 bash formal/run_all.sh                            # formal proofs
 bash scripts/harden_local.sh                      # layout (local Docker, ~16 h)
 bash scripts/gl_test_local.sh                     # chip tests on the routed netlist

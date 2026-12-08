@@ -62,6 +62,7 @@ assignments used in the project's tests:
 | WS2812 LEDs | `ws2812.pe` | DIN = P8 (`uo[0]`) |
 | JTAG controller | `jtag.pe` | TDI = P8 (`uo[0]`), TMS = P9 (`uo[1]`), TCK = P10 (`uo[2]`), TDO = P12 (`ui[4]`) |
 | PS/2 host receive | `ps2_host_rx.pe` | DATA = P0 (`uio[0]`), CLK = P1 (`uio[1]`) |
+| CAN 2.0A transmit / receive | `can_tx.pe`, `can_rx.pe` | TXD = P0 (`uio[0]`, open-drain), RXD = P1 (`uio[1]`), to a CAN transceiver |
 
 For a real USB connection, put D+ and D− on two of the bidirectional pins P0–P7 so one pair
 of wires can both send and receive.
@@ -102,4 +103,5 @@ project, the chip is reset and the program must be loaded again.
 * A 3.3 V USB-UART adapter for the UART examples.
 * Pull-up resistors (for example 4.7 kΩ to 3.3 V) on `uio[0]` and `uio[1]` for I2C and PS/2.
 * Optional: WS2812 LEDs, any 3.3 V SPI or I2C device, a JTAG target, a PS/2 keyboard
-  (needs 5 V to 3.3 V level shifting).
+  (needs 5 V to 3.3 V level shifting), a 3.3 V CAN transceiver (TXD to `uio[0]`, RXD to
+  `uio[1]`) for CAN.

@@ -300,3 +300,59 @@ def ps2_decode(word):
     byte = sum(bits[1 + k] << k for k in range(8))
     ok = bits[0] == 0 and bits[10] == 1 and (sum(bits[1:10]) % 2 == 1)
     return byte, ok
+
+
+# ---- CAN helpers (sw/examples/can_tx.pe, can_rx.pe) ----------------------------
+# The chip stuffs the frame, computes and checks the CRC-15 and handles the ACK slot; the
+# host only packs and unpacks the frame fields.
+def can_frame_bits(ident, data, rtr=False):
+    """SOF .. end of the data field of a CAN 2.0A frame (11-bit identifier), unstuffed."""
+    if not 0 <= ident < 2048 or len(data) > 8:
+        raise ValueError("11-bit identifier and at most 8 data bytes")
+    dlc = len(data)
+    bits = [0] + [(ident >> i) & 1 for i in range(10, -1, -1)] + [int(rtr), 0, 0]
+    bits += [(dlc >> i) & 1 for i in range(3, -1, -1)]
+    for b in data:
+        bits += [(b >> i) & 1 for i in range(7, -1, -1)]
+    return bits
+
+
+def can_tx_words(ident, data, rtr=False):
+    """TX words for can_tx.pe: [frame bits - 1, frame bits MSB first in 32-bit words]."""
+    bits = can_frame_bits(ident, data, rtr)
+    words = [len(bits) - 1]
+    for i in range(0, len(bits), 32):
+        chunk = bits[i:i + 32]
+        w = 0
+        for b in chunk:
+            w = (w << 1) | b
+        words.append(w << (32 - len(chunk)))
+    return words
+
+
+def can_rx_words_needed(first_word):
+    """How many RX words can_rx.pe pushes for the frame whose first word this is."""
+    dlc = (first_word >> 14) & 15
+    return (8 * dlc + 33 + 31) // 32
+
+
+def can_rx_frame(words):
+    """RX words from can_rx.pe -> dict(ident, rtr, dlc, data, crc). The words hold the frame
+    from the identifier to the end of the CRC (SOF dropped), destuffed, MSB first; the last
+    word holds the remaining bits in its low end."""
+    dlc = (words[0] >> 14) & 15
+    n = 8 * dlc + 33
+    bits = []
+    for w in words[:n // 32]:
+        bits += [(w >> i) & 1 for i in range(31, -1, -1)]
+    rem = n % 32
+    if rem:
+        bits += [(words[n // 32] >> i) & 1 for i in range(rem - 1, -1, -1)]
+
+    def num(lo, k):
+        v = 0
+        for b in bits[lo:lo + k]:
+            v = (v << 1) | b
+        return v
+    return dict(ident=num(0, 11), rtr=bits[11], dlc=dlc,
+                data=[num(18 + 8 * i, 8) for i in range(dlc)], crc=num(18 + 8 * dlc, 15))

@@ -148,6 +148,9 @@ The USB examples therefore leave the CRC to the host (`usb_crc5`/`usb_crc16` in
 `sw/pe_host.py`). A future version could let `OUT` draw from the CRC register directly, or
 give each engine its own instruction memory.
 
+CAN, at 8 ticks per bit, has the spare ticks: `can_tx.pe` appends the CRC the chip computed
+and `can_rx.pe` checks the received CRC on chip, both with this unit.
+
 ## 7. Line-coding helpers (per engine)
 
 - **NRZI encode and decode** on the engine's data pin (`OUT_BASE` bit 0 for output,

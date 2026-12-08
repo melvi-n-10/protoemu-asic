@@ -1,0 +1,58 @@
+; CAN 2.0A receiver: hard sync, destuffing, DLC decoding, CRC-15 check on chip, ACK.
+; Bit time = 8 ticks: clkdiv = clk / (8 * bit rate); SYNC_LOAD = 2 clocks (0x200). Samples
+; near the middle of each bit (stuff bits one tick earlier). The clock is synchronized once
+; per frame, on the start-of-frame edge: measured tolerance on 8-byte frames is a sender clock
+; error of -0.45 % to +0.35 % (-0.5 % and +0.4 % fail). CAN controllers that resynchronize
+; on every edge reach 1.58 %; there is no room for that in 32 words. Crystals are ~0.01 %.
+; Pins: IN_BASE = RXD; SET_BASE = TXD (open-drain, on P0-P7), driven only in the ACK slot.
+; Config: ISR shift LEFT, autopush 32, stuff_len = 5, stuff_same, stuff_path_rx, destuff;
+;         CRC width 15, poly 0x4599, seed 0, not reflected, feed_in.
+; Per frame the RX FIFO gets the frame from the identifier to the end of the CRC, destuffed,
+; MSB first, in 32-bit words; the last word holds the remaining bits in its low end (the host
+; knows how many from the DLC: can_rx_frame() in sw/pe_host.py). If the CRC matched, the
+; receiver drives the ACK slot dominant; if not, it raises event 1 with an IRQ instead.
+; The host must read each frame (up to 4 words) before the next one ends.
+; DLC 9-15 are not clamped to 8 bytes.
+.program can_rx
+    crc on
+.wrap_target
+    wait 1 pin 0                ; bus recessive
+    in pins, 1                  ; one recessive bit: the stuff counter now follows a 1
+    crc reset
+    set y, 1                    ; phase: 1 = header, 0 = data + CRC
+    set x, 20                   ; header: identifier .. DLC (18 bits) + 3 more = 21 bits
+    wait 0 pin 0 sync [3]       ; start of frame: hard sync, then to the middle of SOF
+    in pins, 1                  ; s0: SOF sets the stuff counter after a 0 ...
+    mov isr, null               ; s1: ... and is not kept (always 0; it leaves the CRC at 0)
+    jmp body [5]                ; s2-7
+hdone:
+    mov x, isr                  ; s3: header received
+    and x, 120                  ; s4: x = 8 * DLC (DLC is ISR[6:3] after the 3 extra bits)
+    add x, 11                   ; s5: bits left - 1 = (8 * DLC + 15 - 3) - 1
+    jmp stuff, fdrop            ; s6
+    nop                         ; s7
+body:
+    in pins, 1                  ; s0: sample; a stuff bit is dropped by the hardware
+    jmp x--, bchk               ; s1
+    jmp y--, hdone              ; s2: header done -> length; CRC done -> fall through
+    mov y, crc                  ; s3: 0 if the CRC matched
+    jmp stuff, bstuff           ; s4: a stuff bit after the CRC moves the rest 1 bit later
+bdel:
+    jmp y--, crcerr [5]         ; s5-10: CRC delimiter
+    set pindirs, 1 [7]          ; s11-18: ACK slot, dominant
+    set pindirs, 0              ; release
+final:
+    push                        ; the last, partial word
+.wrap
+bchk:
+    jmp stuff, fdrop [4]        ; s2-6
+    jmp body                    ; s7
+fdrop:
+    in pins, 1 [1]              ; s7-8: stuff bit: dropped, but it updates the stuff counter
+    jmp bchk                    ; s9 -> s2 of the next bit
+bstuff:
+    nop [6]
+    jmp bdel
+crcerr:
+    evt set 1 irq               ; CRC error: no ACK; tell the host
+    jmp final
