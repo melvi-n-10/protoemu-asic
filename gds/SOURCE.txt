@@ -1,7 +1,7 @@
-from: /home/melvin/signoff_2026-12-05_final
-design__max_slew_violation__count,39
-design__max_cap_violation__count,8
-timing__hold__ws,0.12006107559075802
-timing__setup__ws,4.619538660131746
-design__instance__utilization,0.412354
+from: /home/melvin/signoff_2026-12-09_final
+design__max_slew_violation__count,5
+design__max_cap_violation__count,3
+timing__hold__ws,0.10129686265397267
+timing__setup__ws,7.051678551789519
+design__instance__utilization,0.421339
 route__drc_errors,0

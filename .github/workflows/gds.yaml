@@ -58,7 +58,7 @@ jobs:
         uses: TinyTapeout/ciel-action@v1
         with:
           pdk_name: ihp-sg13cmos5l
-          pdk_version: 89d42ee6d2fd9b50b86a1aada6fee6673c3e6008
+          pdk_version: e73adb4045731ddec21634146d536380057f6a26
           pdk_root: /home/runner/pdk
 
       - name: Setup python
