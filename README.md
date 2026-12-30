@@ -17,7 +17,7 @@ Entry for the Jane Street Protocol Emulator ASIC competition, built on
 | Protocol helpers in hardware | Configurable CRC (1–32 bits), NRZI encode/decode, bit stuffing/destuffing, differential output |
 | Timing | Fractional clock divider per engine, WAIT with timeout, sync-to-edge sampling, global TIME counter |
 | Host link | SPI target (mode 0, up to clk/10) for loading, configuring and moving data |
-| Layout | Signs off at 40 MHz: DRC, LVS and antenna clean, setup slack +4.62 ns at the slow corner; passes the Tiny Tapeout precheck |
+| Layout | Signs off at 40 MHz (LibreLane 3.1.0.dev8): DRC, LVS and antenna clean, setup slack +7.05 ns, hold +0.10 ns; 37 528 cells, 42 % of 8×4 tiles; passes the Tiny Tapeout precheck |
 
 ## Protocols
 
@@ -140,8 +140,8 @@ The layout takes about 18 hours, longer than GitHub Actions allows, so it is bui
 in Docker (`bash scripts/harden_local.sh`, then `bash scripts/gl_test_local.sh` for the
 gate-level tests) and submitted through Tiny Tapeout's custom GDS route:
 `bash scripts/stage_submission.sh` copies the signed-off GDS, LEF and netlist into the repo,
-and the `gds` workflow packages them, runs the **Tiny Tapeout precheck** and runs all 24 tests
-on the netlist. All three pass.
+and the `gds` workflow packages them, runs the **Tiny Tapeout precheck** and runs all 27 tests
+on the netlist. All three pass (run 48252833324, tag `v1.0`).
 
 ## License
 

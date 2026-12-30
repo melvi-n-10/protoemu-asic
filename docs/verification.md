@@ -198,23 +198,28 @@ one-flip-flop testbench).
 | Current RTL, EXEC removed, USB coder (2026-12-03) | 22 | 22/22 pass |
 | Same RTL, long-wire repair (2026-12-05, submission candidate) | 22 | 22/22 pass |
 | Submitted netlist, on GitHub Actions (2026-12-07, `gds` workflow) | 24 | 24/24 pass |
+| Final layout, LibreLane 3.1.0.dev8 (2026-12-08, local) | 27 | 27/27 pass |
+| Final layout, on GitHub Actions (2026-12-09, run 48252833324) | 27 | 27/27 pass |
 
-The two board-demo tests were added after the layout; the GitHub run above includes them, so
-the demo script itself has been run against the routed netlist.
+The final layout was built after all 27 tests existed, so every test, including the two board-demo
+tests and the three CAN tests, has been run on the submitted netlist.
 
 ## 10. Physical sign-off
 
-Submission candidate (2026-12-05, current RTL, 40 MHz), from LibreLane's own checkers: routing
-DRC, Magic DRC and LVS clean; 0 antenna violations; setup slack +4.62 ns at the slow corner
-(1.08 V, 125 °C); hold slack +0.12 ns at the fast corner (1.32 V, −40 °C); no pad cells.
-Max-slew and max-capacitance warnings fell from 272 and 104 to 39 and 8 after enabling
-long-wire repeater insertion.
+**Submitted layout** (built 2026-12-08, current RTL, 40 MHz, LibreLane 3.1.0.dev8, IHP PDK
+`e73adb40`, 688 min), from LibreLane's own checkers: routing DRC, Magic DRC and LVS clean;
+0 antenna violations; worst setup slack +7.05 ns and worst hold slack +0.10 ns over the three
+corners; 37 528 cells including 2 697 flip-flops, 42.1 % utilization; no pad cells. Max-slew and
+max-capacitance warnings: 5 and 3 (from 272 and 104 before long-wire repair, 39 and 8 on the
+earlier dev4 layout).
 
-**Tiny Tapeout precheck: passed** (2026-12-07). The layout is committed in `gds/`, `lef/` and
-`netlist/`, and `.github/workflows/gds.yaml` packages it with Tiny Tapeout's custom GDS action
-(`ttihp27a`), runs the official precheck (including KLayout DRC, which the local build skips)
-and runs all 24 chip tests on the netlist. Run 47668392523: gds, precheck and gate-level test
-all green. Details in `architecture.md` §8.
+**Tiny Tapeout precheck: passed.** The layout is committed in `gds/`, `lef/` and `netlist/`
+(`gds/SOURCE.txt` records the build), and `.github/workflows/gds.yaml` packages it with Tiny
+Tapeout's custom GDS action (`ttihp27a`), runs the official precheck (including KLayout DRC,
+which the local build skips) and runs all 27 chip tests on the netlist with the same PDK
+version. Run 48252833324 (2026-12-09): gds, precheck and gate-level test all green; the commit
+is tagged `v1.0`. The earlier dev4 layout (2026-12-05) also passed, in run 47668392523.
+Details in `architecture.md` §8.
 
 ## 11. Limitations and open items
 
@@ -226,8 +231,8 @@ all green. Details in `architecture.md` §8.
   drive strength, edge rates or the 1.5 kΩ pull-up; I2C uses an ideal pull-up.
 * **External timing** uses LibreLane's generic I/O constraints (5 ns input and output delay).
 * **Host SPI clock** is specified as at most clk/10 and tested at that ratio, not beyond.
-* **Max slew / max capacitance warnings:** 39 and 8 remain after long-wire repair (from 272
-  and 104); the remaining ones are not yet analysed.
+* **Max slew / max capacitance warnings:** 5 and 3 remain on the submitted layout (from 272
+  and 104); they are not individually analysed. Setup slack is +7.05 ns.
 * **USB CRC is computed by the host**, not by the chip's CRC unit: the USB firmware has no
   spare tick or memory for it (see `isa.md` §6). The CRC unit itself is verified.
 * **CAN:** one transmitter is assumed (arbitration loss is not detected), and the receiver
